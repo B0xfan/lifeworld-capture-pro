@@ -207,7 +207,7 @@ private struct ShortcutField: View {
                 .foregroundStyle(model.recording ? Color.accentColor : .primary)
                 .frame(minWidth: 84)
                 .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(Color(nsColor: .controlColor), in: .rect(cornerRadius: 6))
+                .background(Color(nsColor: model.recording ? .textBackgroundColor : .controlColor), in: .rect(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(border, lineWidth: model.recording ? 2 : 1))
                 .contentShape(.rect)
         }

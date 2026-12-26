@@ -77,10 +77,10 @@ import Carbon.HIToolbox
 
     @objc private func openSettings() { settings.show() }
 
-    // Your words stay in the window; an empty one gets out of the way of System Settings.
+    // Typed words keep the window open; otherwise it gets out of the way (the page is read again next time).
     private func openAccess() {
         Context.openAccessibilitySettings()
-        if !panel.model.canSave { panel.close() }
+        if panel.model.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { panel.close() }
     }
 
     // A menu bar menu doesn't make Capture Pro the front app, so the app you were in is still the one read.

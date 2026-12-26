@@ -60,8 +60,13 @@ struct CaptureView: View {
                     Text("Turn on Accessibility for LifeWorld Capture Pro to bring your selection in.")
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Button("Open Accessibility Settings") { model.onOpenAccess() }
-                        .buttonStyle(.link).fixedSize()
+                    Button { model.onOpenAccess() } label: {
+                        Text("Open Accessibility Settings").foregroundStyle(ink)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.25)))
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).fixedSize()
                 }
                 .font(.system(size: 12)).foregroundStyle(accent)
                 .padding(.horizontal, 16).padding(.top, 8)
