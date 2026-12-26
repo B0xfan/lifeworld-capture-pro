@@ -40,6 +40,7 @@ struct CaptureView: View {
                     TextEditor(text: $model.note)
                         .focused($typing)
                         .scrollContentBackground(.hidden)
+                        .scrollIndicators(.never)  // a Mac set to always show scroll bars drew a grey strip here
                         .foregroundStyle(ink)
                         .accessibilityLabel("Your note")
                 }
@@ -63,7 +64,7 @@ struct CaptureView: View {
                     Label("Inbox", systemImage: "tray").tag(Destination.inbox)
                 }
                 .labelsHidden()
-                .fixedSize()
+                .frame(width: 110)  // fixedSize measured it too narrow and cut "Today" to "T…"
                 .help("Where it goes: ⌘1 Today, ⌘2 Inbox")
                 Spacer()
                 Button("Close") { model.onClose() }
