@@ -42,6 +42,7 @@ import Carbon.HIToolbox
         settings.model.setShortcut = { [weak self] in self?.setShortcut($0) }
         settings.model.pause = { [weak self] in self?.unregister() }
         settings.model.resume = { [weak self] in self?.resumeShortcut() }
+        settings.model.isLive = { [weak self] in self?.hotKey != nil }
         installHotKeyHandler()
         if !register(shortcut) { NSLog("CapturePro: the shortcut %@ is taken", shortcut.label) }
         Context.askAccessibility()
@@ -67,6 +68,7 @@ import Carbon.HIToolbox
 
     // New keys from the settings window: nil when they work now, else why not (the old keys keep working).
     private func setShortcut(_ new: Shortcut) -> String? {
+        if new != shortcut && everyAppUses(new) { resumeShortcut(); return "Every app uses \(new.label)." }
         if new != shortcut && macOSUses(new) { resumeShortcut(); return "macOS already uses \(new.label)." }
         guard register(new) else { _ = register(shortcut); return "Another app already uses \(new.label)." }
         shortcut = new

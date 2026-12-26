@@ -93,6 +93,11 @@ func selfTest() -> Bool {
     check(Shortcut(code: UInt32(kVK_Escape), mods: UInt32(cmdKey), chars: "\u{1B}") == nil, "shortcut: Esc is refused")
     check(Shortcut(code: 0x7F, mods: UInt32(cmdKey), chars: "\u{F739}") == nil, "shortcut: an unnamed special key is refused")
 
+    check(everyAppUses(Shortcut(code: UInt32(kVK_ANSI_C), mods: UInt32(cmdKey), key: "C")), "shortcut: ⌘C is refused (Copy in every app)")
+    check(everyAppUses(Shortcut(code: UInt32(kVK_ANSI_Z), mods: UInt32(cmdKey | shiftKey), key: "Z")), "shortcut: ⇧⌘Z is refused (Redo)")
+    check(!everyAppUses(Shortcut(code: UInt32(kVK_ANSI_C), mods: UInt32(cmdKey | optionKey), key: "C")), "shortcut: ⌥⌘C is allowed")
+    check(!everyAppUses(.standard), "shortcut: Hyper-L is allowed")
+
     // Daily lines
     let page = Capture(kind: .page, app: "Safari", title: "Notes that last", link: "https://slowreads.example/notes", site: "Slow Reads", author: "Maya Chen", published: "2026-12-12", selection: "The best tool\nasks for nothing.")
     eq(dailyEntry(page, note: "Use this for\nthe intro #writing", source: "Notes that last", at: d),

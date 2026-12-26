@@ -63,6 +63,11 @@ func keyName(_ code: Int, _ chars: String?) -> String? {
     return c.uppercased()
 }
 
+// ⌘C, ⌘V and the like: taking one would stop it working in every app.
+func everyAppUses(_ s: Shortcut) -> Bool {
+    s.mods & UInt32(cmdKey | optionKey | controlKey) == UInt32(cmdKey) && ["A", "C", "V", "X", "Z", "Q", "W", "S", "⇥"].contains(s.key)
+}
+
 // True when one of macOS's own shortcuts (Spotlight, screenshots, Mission Control…) is switched on for these keys.
 func macOSUses(_ s: Shortcut) -> Bool {
     var ref: Unmanaged<CFArray>?
@@ -85,12 +90,14 @@ func macOSUses(_ s: Shortcut) -> Bool {
     @ObservationIgnored var setShortcut: (Shortcut) -> String? = { _ in nil }
     @ObservationIgnored var pause: () -> Void = {}
     @ObservationIgnored var resume: () -> Void = {}
+    @ObservationIgnored var isLive: () -> Bool = { true }   // the shortcut is registered and works
     @ObservationIgnored private var monitor: Any?
 
     func refresh() {
         atLogin = SMAppService.mainApp.status == .enabled
         hasAccess = Context.trusted
         vault = findVault()?.lastPathComponent ?? "None found"
+        if !recording && !isLive() { problem = "Another app already uses \(shortcut.label). Pick other keys." }
     }
 
     func startRecording() {
@@ -109,6 +116,7 @@ func macOSUses(_ s: Shortcut) -> Bool {
         NSEvent.removeMonitor(m)
         monitor = nil
         recording = false
+        problem = ""
         if again { resume() }
     }
 
@@ -164,9 +172,9 @@ struct SettingsView: View {
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
 
             if model.recording || !model.problem.isEmpty {
-                Text(model.recording ? "Esc cancels." : model.problem)
+                Text(model.problem.isEmpty ? "Esc cancels." : model.problem)
                     .font(.system(size: 12))
-                    .foregroundStyle(model.recording ? Color.secondary : Color(nsColor: .systemRed))
+                    .foregroundStyle(model.problem.isEmpty ? Color.secondary : Color(nsColor: .systemRed))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
             }
@@ -176,7 +184,7 @@ struct SettingsView: View {
         .frame(width: 440)
         .background(Color(nsColor: .windowBackgroundColor))
         // Back from System Settings, the Accessibility and login rows show what you switched.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.problem = ""; model.refresh() }
     }
 }
 
@@ -223,6 +231,7 @@ private struct ShortcutField: View {
     private var window: NSWindow?
 
     func show() {
+        model.problem = ""
         model.refresh()
         if window == nil {
             let host = NSHostingController(rootView: SettingsView(model: model))
