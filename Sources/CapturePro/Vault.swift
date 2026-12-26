@@ -41,11 +41,12 @@ struct VaultSettings {
 }
 
 enum VaultError: LocalizedError {
-    case noVault, unreadable(String)
+    case noVault, unreadable(String), outside(String)
     var errorDescription: String? {
         switch self {
         case .noVault: return "No Obsidian vault with LifeWorld was found."
         case .unreadable(let p): return "Could not read \(p), so nothing was written to it."
+        case .outside(let p): return "\(p) is outside the vault, so nothing was written."
         }
     }
 }
@@ -56,8 +57,9 @@ private func json(_ url: URL) -> [String: Any]? {
     guard let d = try? Data(contentsOf: url) else { return nil }
     return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
 }
+// A folder as typed -> "a/b": no leading, trailing or doubled slash, no "." or ".." step (LifeWorld's rule).
 private func cleanFolder(_ v: Any?) -> String {
-    ((v as? String) ?? "").trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    ((v as? String) ?? "").trimmingCharacters(in: .whitespaces).split(separator: "/").filter { $0 != "." && $0 != ".." }.joined(separator: "/")
 }
 
 // The vault LifeWorld is installed in: the open one first, else the most recently used. `obsidianJSON` is
@@ -211,6 +213,16 @@ func noteName(_ s: String, max: Int = 80) -> String {
     }
     return t
 }
+// A link safe inside (markdown) parentheses: spaces, brackets and parentheses percent-encoded.
+func linkTarget(_ s: String) -> String {
+    var out = ""
+    for ch in s.unicodeScalars { out += " ()<>[]".unicodeScalars.contains(ch) ? String(format: "%%%02X", ch.value) : String(ch) }
+    return out
+}
+// One line of text from another app (a title, a name): control characters and line breaks become spaces.
+func oneLine(_ s: String) -> String {
+    s.replacingOccurrences(of: "[\\x00-\\x1f\\x7f\\u2028\\u2029]+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+}
 // Text safe inside [markdown](link) brackets.
 func linkText(_ s: String) -> String { s.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")") }
 func clock(_ seconds: Int) -> String {
@@ -284,7 +296,7 @@ func dailyEntry(_ c: Capture, note: String, source: String?, at d: Date) -> Stri
 }
 private func linkOrTitle(_ c: Capture) -> String {
     let t = linkText(c.title.isEmpty ? (c.link ?? c.app) : c.title)
-    return c.link.map { "[\(t)](\($0))" } ?? t
+    return c.link.map { "[\(t)](\(linkTarget($0)))" } ?? t
 }
 
 private func read(_ url: URL) throws -> String? {
@@ -292,7 +304,9 @@ private func read(_ url: URL) throws -> String? {
     guard let s = try? String(contentsOf: url, encoding: .utf8) else { throw VaultError.unreadable(url.lastPathComponent) }
     return s
 }
-private func write(_ s: String, to url: URL) throws {
+private func write(_ s: String, to url: URL, in root: URL) throws {
+    // A daily note format or folder setting must never lead out of the vault.
+    guard url.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/") else { throw VaultError.outside(url.lastPathComponent) }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try s.write(to: url, atomically: true, encoding: .utf8)
 }
@@ -324,7 +338,7 @@ func sourceNote(_ c: Capture, in s: VaultSettings, at d: Date) throws -> String?
             if let p = c.published { fm.append("published: \(p)") }
             fm.append("captured: \(formatDate(d, "YYYY-MM-DD"))")
             fm.append("---")
-            try write(fm.joined(separator: "\n") + "\n", to: url)
+            try write(fm.joined(separator: "\n") + "\n", to: url, in: s.root)
             return name
         }
         if frontmatterValue(existing, "link") == link { return name }
@@ -346,7 +360,7 @@ func personNote(_ who: String, in s: VaultSettings) throws -> String? {
             if aliases(text).contains(where: { $0.lowercased() == want }) { return f.deletingPathExtension().lastPathComponent }
         }
     }
-    try write((["---"] + s.startLines("Person") + ["---"]).joined(separator: "\n") + "\n", to: dir.appendingPathComponent(name + ".md"))
+    try write((["---"] + s.startLines("Person") + ["---"]).joined(separator: "\n") + "\n", to: dir.appendingPathComponent(name + ".md"), in: s.root)
     return name
 }
 // A note's aliases: "aliases: [A, B]", "aliases: A, B" or a "- A" list under it (Obsidian's forms).
@@ -370,7 +384,12 @@ enum Destination: String, CaseIterable, Identifiable { case today = "Today", inb
 
 // Writes one capture and returns the vault path of the note it went into.
 @discardableResult
-func saveCapture(_ c: Capture, note: String, to dest: Destination, in s: VaultSettings, at d: Date = Date()) throws -> String {
+func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultSettings, at d: Date = Date()) throws -> String {
+    // What other apps give is one line each (a page title can hold a line break); only the selection keeps its lines.
+    var c = c0
+    c.app = oneLine(c.app); c.title = oneLine(c.title)
+    c.link = c.link.map(oneLine).flatMap { $0.isEmpty ? nil : $0.replacingOccurrences(of: " ", with: "%20") }
+    c.site = c.site.map(oneLine); c.author = c.author.map(oneLine); c.published = dayOnly(c.published)
     let source = try sourceNote(c, in: s, at: d)
     switch dest {
     case .today:
@@ -380,7 +399,7 @@ func saveCapture(_ c: Capture, note: String, to dest: Destination, in s: VaultSe
             let tpl = s.root.appendingPathComponent(s.dailyTemplate + ".md")
             text = (try? read(tpl)).flatMap { $0 }.map { renderTemplate($0, d, title: formatDate(d, s.dailyFormat)) }
         }
-        try write(insertUnderHeading(text ?? "", heading: s.heading, entry: dailyEntry(c, note: note, source: source, at: d), newestOnTop: s.newestOnTop), to: url)
+        try write(insertUnderHeading(text ?? "", heading: s.heading, entry: dailyEntry(c, note: note, source: source, at: d), newestOnTop: s.newestOnTop), to: url, in: s.root)
         return url.path.replacingOccurrences(of: s.root.path + "/", with: "")
     case .inbox:
         let firstLine = note.split(separator: "\n").first.map(String.init) ?? ""
@@ -397,7 +416,7 @@ func saveCapture(_ c: Capture, note: String, to dest: Destination, in s: VaultSe
             .replacingOccurrences(of: "^- \\d\\d:\\d\\d  ", with: "", options: .regularExpression)
         let body = [note.trimmingCharacters(in: .whitespacesAndNewlines), quote, from.isEmpty ? "" : "From \(from)"].filter { !$0.isEmpty }.joined(separator: "\n\n")
         let url = s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md"))
-        try write(fm.joined(separator: "\n") + "\n\n" + body + "\n", to: url)
+        try write(fm.joined(separator: "\n") + "\n\n" + body + "\n", to: url, in: s.root)
         return joinPath(s.inboxFolder, name + ".md")
     }
 }

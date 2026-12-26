@@ -69,6 +69,9 @@ func selfTest() -> Bool {
     eq(senderName("Dana Ortiz <dana@example.com>"), "Dana Ortiz", "mail: sender name")
     eq(senderName("\"Ortiz, Dana\" <dana@example.com>"), "Ortiz, Dana", "mail: quoted sender")
     eq(senderName("<dana@example.com>"), "dana@example.com", "mail: address only")
+    eq(linkTarget("message://%3Cid@x%3E"), "message://%3Cid@x%3E", "link target: already safe")
+    eq(linkTarget("https://x.example/a (b)"), "https://x.example/a%20%28b%29", "link target: spaces and parentheses encoded")
+    eq(oneLine("Line one\n## Not a heading\r\tend"), "Line one ## Not a heading end", "one line: breaks become spaces")
     eq(dayOnly("2026-12-12T09:00:00Z") ?? "", "2026-12-12", "page date")
     check(dayOnly("Dec 12") == nil, "page date: not a date")
     eq(clock(167), "2:47", "clock")
@@ -142,6 +145,16 @@ func selfTest() -> Bool {
         let path2 = try saveCapture(page, note: "Read this later", to: .inbox, in: s, at: d)
         eq(path2, "01 Inbox/Read this later 2.md", "save: inbox never overwrites a note")
         // A daily note that can't be read as text is never replaced.
+        // Page details are one line each, so a title or author can't add lines to a note.
+        var odd = page; odd.title = "Odd\n## Heading"; odd.author = "Eve\n---"; odd.link = "https://odd.example/x"
+        try saveCapture(odd, note: "", to: .today, in: s, at: d)
+        check(get("01 Inbox/Sources/Odd ## Heading.md").contains("type: source") || get("01 Inbox/Sources/Odd Heading.md").contains("type: source"), "save: a title with a line break still makes one Source note")
+        check(!get("Daily/12-26-2026.md").contains("\n## Heading"), "save: a title's line break never becomes a heading")
+        check(fm.fileExists(atPath: root.appendingPathComponent("People/Eve ---.md").path) || fm.fileExists(atPath: root.appendingPathComponent("People/Eve.md").path), "save: an author's line break never splits the frontmatter")
+        // A daily note setting that leads out of the vault is refused.
+        var out = s; out.dailyFolder = ""; out.dailyFormat = "[../../escape]"
+        do { try saveCapture(Capture(), note: "x", to: .today, in: out, at: d); check(false, "save: outside the vault refused") }
+        catch { check(!fm.fileExists(atPath: tmp.appendingPathComponent("escape.md").path) && !fm.fileExists(atPath: tmp.deletingLastPathComponent().appendingPathComponent("escape.md").path), "save: nothing written outside the vault") }
         let bad = dailyURL(s, d.addingTimeInterval(86400))
         try? fm.createDirectory(at: bad.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? Data([0xff, 0xfe, 0x00, 0xd8]).write(to: bad)
