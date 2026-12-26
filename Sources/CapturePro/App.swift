@@ -93,7 +93,8 @@ import Carbon.HIToolbox
         let src = app.flatMap { $0.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : $0 }
         let m = panel.model
         // After a failed save your words and choice wait for the next try; otherwise each capture starts fresh on Today.
-        if !lastSaveFailed { m.note = ""; m.dest = .today }
+        m.reset(keepWords: lastSaveFailed)
+        m.vault = findVault().flatMap { try? readSettings($0) }
         m.message = ""
         m.capture = Capture(kind: .none, app: src?.localizedName ?? "")
         // The selection first, while your app still has the keyboard.
@@ -113,7 +114,7 @@ import Carbon.HIToolbox
         let m = panel.model
         guard let root = findVault() else { lastSaveFailed = true; m.message = VaultError.noVault.localizedDescription; return }
         do {
-            try saveCapture(m.capture, note: m.note, to: m.dest, in: readSettings(root))
+            try saveCapture(m.capture, note: m.note, to: m.dest, in: readSettings(root), project: m.project, people: m.people)
             lastSaveFailed = false
             panel.close()
         } catch {

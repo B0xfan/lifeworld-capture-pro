@@ -1,0 +1,340 @@
+// The "/" menu (approved mockup "LifeWorld Capture Pro mockup"): save as a task, add to today, read later,
+// link a project, add a person, change where it goes. Plus what a task needs: LifeWorld's quick add reading
+// of "call Dana friday 3pm", and a task written the way LifeWorld writes one. Pure logic plus file reads.
+import Foundation
+
+// MARK: days as "YYYY-MM-DD" (LifeWorld's dates.js, same results)
+
+private let utc: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+private func dayDate(_ s: String) -> Date? {
+    let p = s.split(separator: "-").compactMap { Int($0) }
+    return p.count == 3 ? utc.date(from: DateComponents(year: p[0], month: p[1], day: p[2])) : nil
+}
+private func dayString(_ d: Date) -> String {
+    let c = utc.dateComponents([.year, .month, .day], from: d)
+    return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
+}
+func addDays(_ day: String, _ n: Int) -> String { dayString(utc.date(byAdding: .day, value: n, to: dayDate(day)!)!) }
+private func weekdayOf(_ day: String) -> Int { utc.component(.weekday, from: dayDate(day)!) - 1 }  // 0 = Sunday
+private func validDay(_ y: Int, _ m: Int, _ d: Int) -> String? {
+    let s = String(format: "%04d-%02d-%02d", y, m, d)
+    return dayDate(s).map(dayString) == s ? s : nil  // 2/30 rolls to March, so it isn't a day
+}
+
+private let dowNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+private let monNames = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+// The regex groups of the first match ("" for a group that didn't take part), or nil.
+private func groups(_ pattern: String, _ s: String) -> [String]? {
+    let re = try! NSRegularExpression(pattern: pattern, options: .caseInsensitive), ns = s as NSString
+    guard let m = re.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
+    return (0..<m.numberOfRanges).map { m.range(at: $0).location == NSNotFound ? "" : ns.substring(with: m.range(at: $0)) }
+}
+
+private func dowIndex(_ w: String) -> Int? {
+    let x = w.lowercased()
+    guard x.count >= 3 else { return nil }
+    let one = x.hasSuffix("s") ? String(x.dropLast()) : x
+    return dowNames.firstIndex { $0.hasPrefix(x) || (x.hasPrefix(String($0.prefix(3))) && $0.hasPrefix(one)) }
+}
+private func nextDow(_ today: String, _ idx: Int, skipToday: Bool) -> String {
+    var n = (idx - weekdayOf(today) + 7) % 7
+    if n == 0 && skipToday { n = 7 }
+    return addDays(today, n)
+}
+
+// A typed day -> "YYYY-MM-DD" or nil (LifeWorld's parseDayWord).
+func parseDayWord(_ w: String, today: String) -> String? {
+    var x = w.trimmingCharacters(in: .whitespaces).lowercased()
+    if x.hasPrefix("on ") { x = String(x.dropFirst(3)) }
+    x = x.replacingOccurrences(of: "[.,]+$", with: "", options: .regularExpression)
+    if x.isEmpty { return nil }
+    if x == "today" || x == "tonight" { return today }
+    if x == "tomorrow" || x == "tmrw" { return addDays(today, 1) }
+    if x == "yesterday" { return addDays(today, -1) }
+    if x == "next week" { let n = (8 - weekdayOf(today)) % 7; return addDays(today, n == 0 ? 7 : n) }
+    if let m = groups("^in (\\d{1,3}) (day|days|week|weeks)$", x) { return addDays(today, Int(m[1])! * (m[2].hasPrefix("week") ? 7 : 1)) }
+    if let m = groups("^(\\d{4})-(\\d{1,2})-(\\d{1,2})$", x) { return validDay(Int(m[1])!, Int(m[2])!, Int(m[3])!) }
+    // A weekday is its next one (a week ahead when it is today); "next <weekday>" adds a week.
+    if let m = groups("^(next |this )?([a-z]+)$", x), let i = dowIndex(m[2]) {
+        let base = nextDow(today, i, skipToday: true)
+        return m[1].lowercased() == "next " && base != addDays(today, 7) ? addDays(base, 7) : base
+    }
+    let year = Int(today.prefix(4))!
+    func ahead(_ mo: Int, _ d: Int) -> String? {
+        guard let s = validDay(year, mo, d) else { return nil }
+        return s < today ? validDay(year + 1, mo, d) : s
+    }
+    if let m = groups("^([a-z]{3})[a-z]* (\\d{1,2})(?:st|nd|rd|th)?$", x), let mon = monNames.firstIndex(of: m[1]) { return ahead(mon + 1, Int(m[2])!) }
+    if let m = groups("^(\\d{1,2})(?:st|nd|rd|th)? ([a-z]{3})[a-z]*$", x), let mon = monNames.firstIndex(of: m[2]) { return ahead(mon + 1, Int(m[1])!) }
+    if let m = groups("^(\\d{1,2})/(\\d{1,2})$", x) { return ahead(Int(m[1])!, Int(m[2])!) }
+    return nil
+}
+
+// A typed clock time -> "HH:MM" or nil. Needs am/pm or a colon; a bare "9" is never guessed.
+func parseClock(_ s: String) -> String? {
+    let x = s.lowercased().replacingOccurrences(of: ".", with: "").replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+    if x == "noon" { return "12:00" }
+    if x == "midnight" { return "00:00" }
+    if let m = groups("^(\\d{1,2})(?::(\\d{2}))?(am|pm)$", x) {
+        var h = Int(m[1])!
+        let mi = Int(m[2]) ?? 0
+        guard (1...12).contains(h), mi <= 59 else { return nil }
+        if m[3] == "pm" && h < 12 { h += 12 }
+        if m[3] == "am" && h == 12 { h = 0 }
+        return String(format: "%02d:%02d", h, mi)
+    }
+    if let m = groups("^(\\d{1,2}):(\\d{2})$", x), let h = Int(m[1]), let mi = Int(m[2]), h <= 23, mi <= 59 { return String(format: "%02d:%02d", h, mi) }
+    return nil
+}
+
+private let dayRE = "(today|tonight|tomorrow|tmrw|next week|in \\d{1,3} (?:days?|weeks?)|\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}/\\d{1,2}|(?:next |this )?(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \\d{1,2}(?:st|nd|rd|th)?|\\d{1,2}(?:st|nd|rd|th)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)"
+private let repeatRE = "\\severy (other day|other week|other month|day|daily|weekdays?|week|weekly|month|monthly|year|yearly|\\d{1,3} (?:days?|weeks?|months?|years?)|(?:other |2nd |second )?(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*(?:\\s*(?:,|and|&)\\s*(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*)*)\\b"
+
+// What LifeWorld's quick add reads from a task's words.
+struct TaskWords: Equatable {
+    var title = ""
+    var priority: String?
+    var due: String?         // day the task is due
+    var start: String?       // "starts monday"
+    var plannedDay: String?  // a bare day: planned for that day, not due
+    var plannedHalf: String? // "am" / "pm"
+    var time: String?        // due time
+    var startTime: String?
+    var repeats = false
+}
+
+// LifeWorld's understand(): "call Dana friday 3pm" -> title "Call Dana", due Friday 15:00, afternoon.
+// shortcut: "every …" repeats are not read; the words stay in the title and no day is set. Add LifeWorld's
+// repeat rules when buyers ask for repeating tasks from the capture window.
+func understand(_ text: String, today: String) -> TaskWords {
+    var r = TaskWords()
+    var s = " \(text) "
+    func finish() -> TaskWords {
+        r.title = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        if let f = r.title.first { r.title = f.uppercased() + r.title.dropFirst() }
+        return r
+    }
+    if groups(repeatRE, s) != nil { r.repeats = true; return finish() }
+    // The first match the reader accepts is cut out of the title; a match it can't read stays in the words.
+    func cut(_ pattern: String, _ read: ([String]) -> Bool) {
+        let re = try! NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+        var from = 0
+        while true {
+            let ns = s as NSString
+            guard from < ns.length, let m = re.firstMatch(in: s, range: NSRange(location: from, length: ns.length - from)) else { return }
+            let g = (0..<m.numberOfRanges).map { m.range(at: $0).location == NSNotFound ? "" : ns.substring(with: m.range(at: $0)) }
+            if read(g) { s = ns.replacingCharacters(in: m.range, with: " "); return }
+            from = m.range.location + 1
+        }
+    }
+    cut("\\s!(high|low|none|normal)\\b") { r.priority = $0[1].lowercased(); return true }
+    cut("\\s(p1|p2|p3|p4)\\b") { r.priority = ["p1": "high", "p2": "normal", "p3": "low", "p4": "none"][$0[1].lowercased()]; return true }
+    cut("\\s(?:starts?|start on|starting|from) \(dayRE)\\b") { g in parseDayWord(g[1], today: today).map { r.start = $0 } != nil }
+    cut("\\s(?:due|by) \(dayRE)\\b") { g in parseDayWord(g[1], today: today).map { r.due = $0 } != nil }
+    // "3pm", "at 9:30am", "4 p.m.", or "at 15:30" / "at noon" (a bare colon time needs "at": "Read Acts 2:38").
+    cut("\\s(?:at\\s)?(\\d{1,2}(?::\\d{2})?\\s?(?:am|pm|a\\.m\\.|p\\.m\\.))(?=\\s)") { g in parseClock(g[1]).map { r.time = $0 } != nil }
+    if r.time == nil { cut("\\sat\\s(\\d{1,2}:\\d{2}|noon|midnight)(?=\\s)") { g in parseClock(g[1]).map { r.time = $0 } != nil } }
+    cut("\\s(?:in the |this )?(morning|afternoon|evening|tonight)\\b") { g in
+        let w = g[1].lowercased()
+        r.plannedHalf = w == "morning" ? "am" : "pm"
+        if w == "tonight" { r.plannedDay = today }
+        return true
+    }
+    cut("\\s(?:on )?\(dayRE)\\b") { g in parseDayWord(g[1], today: today).map { r.plannedDay = $0 } != nil }
+    // "starts monday 9am" with no other day: the time goes with the start.
+    if r.time != nil && r.start != nil && r.due == nil && r.plannedDay == nil && r.plannedHalf == nil { r.startTime = r.time; r.time = nil }
+    if let t = r.time { r.plannedHalf = t < "13:00" ? "am" : "pm" }  // a clock time picks the half
+    if r.time != nil && r.due == nil { r.due = r.plannedDay ?? today; r.plannedDay = nil }  // and lives on Due
+    if r.plannedHalf != nil && r.plannedDay == nil && r.due == nil { r.plannedDay = today }
+    if r.due != nil { r.plannedDay = nil }  // due always wins
+    return finish()
+}
+
+// "Due Fri, Jan 1, 3:00 PM" / "On tomorrow" / "No day": the line beside "Task" in the window.
+func taskWhen(_ r: TaskWords, today: String) -> String {
+    func short(_ day: String) -> String {
+        if day == today { return "today" }
+        if day == addDays(today, 1) { return "tomorrow" }
+        let p = day.split(separator: "-").compactMap { Int($0) }
+        let wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][weekdayOf(day)]
+        return "\(wd), \(monNames[p[1] - 1].capitalized) \(p[2])" + (day.prefix(4) == today.prefix(4) ? "" : " \(p[0])")
+    }
+    func clock(_ t: String) -> String {
+        let p = t.split(separator: ":").compactMap { Int($0) }
+        return String(format: "%d:%02d %@", p[0] % 12 == 0 ? 12 : p[0] % 12, p[1], p[0] < 12 ? "AM" : "PM")
+    }
+    if r.repeats { return "Repeats aren't read here yet" }
+    if let d = r.due { return "Due \(short(d))" + (r.time.map { ", \(clock($0))" } ?? "") }
+    if let d = r.plannedDay { return "On \(short(d))" + (r.plannedHalf.map { $0 == "am" ? ", morning" : ", afternoon" } ?? "") }
+    if let d = r.start { return "Starts \(short(d))" }
+    return "No day"
+}
+
+// MARK: writing a task where LifeWorld keeps them
+
+struct ProjectRef: Hashable {
+    var name: String
+    var path: String  // vault path without ".md", as LifeWorld links a task's project
+}
+
+enum TaskError: LocalizedError {
+    case noWords, onlyWhen
+    var errorDescription: String? {
+        switch self {
+        case .noWords: return "Type what needs doing first."
+        case .onlyWhen: return "Type what needs doing, not only when."
+        }
+    }
+}
+
+// TaskNotes' time stamp: local time with milliseconds and the offset ("2026-12-26T10:42:05.000-06:00").
+func taskStamp(_ d: Date, _ tz: TimeZone = .current) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = tz; f.calendar = Calendar(identifier: .gregorian)
+    f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSxxx"
+    return f.string(from: d)
+}
+
+// The first line is the task (read for its day and time); the lines under it, the selection and where it came
+// from go in the task's body. A task note in LifeWorld's tasks folder, with the fields LifeWorld's quick add
+// writes; a "- [ ]" line under "## Tasks" in the day's daily note when the vault keeps tasks as checkboxes.
+// shortcut: planned_order is left out (most tasks have none), so a new task sorts as LifeWorld sorts unordered ones.
+func saveTask(_ c: Capture, note: String, source: String?, project: ProjectRef?, in s: VaultSettings, at d: Date) throws -> String {
+    let lines = note.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+    guard let first = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { throw TaskError.noWords }
+    let today = formatDate(d, "YYYY-MM-DD")
+    let r = understand(oneLine(lines[first]), today: today)
+    guard !r.title.isEmpty else { throw TaskError.onlyWhen }
+    let body = captureBody(c, note: lines[(first + 1)...].joined(separator: "\n"), source: source, at: d)
+
+    guard s.taskSource == "builtin" || s.taskSource == "tasknotes" else {
+        var line = "- [ ] \(r.title)"
+        if let project { line += " [[\(project.name)]]" }
+        let tag = s.checkboxTag.trimmingCharacters(in: .whitespaces)
+        if !tag.isEmpty { line += tag.hasPrefix("#") ? " \(tag)" : " #\(tag)" }
+        let day = (r.due.map { String($0.prefix(10)) } ?? r.plannedDay)
+        if let day { line += " \(s.planOnDay ? "⏳" : "📅") \(day)" }
+        var when = d
+        if let p = day?.split(separator: "-").compactMap({ Int($0) }), p.count == 3 {  // that day's daily note
+            when = Calendar(identifier: .gregorian).date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12)) ?? d
+        }
+        let quote = body.isEmpty ? "" : "\n" + body.components(separatedBy: "\n").map { $0.isEmpty ? "  >" : "  > \($0)" }.joined(separator: "\n")
+        return try addToDaily(s, when, heading: "Tasks", entry: line + quote)
+    }
+
+    let title = r.title.replacingOccurrences(of: "[\\x00-\\x1f\\x7f]", with: "", options: .regularExpression)
+    let base0 = title.replacingOccurrences(of: "[<>:\"/\\\\|?*#\\[\\]]", with: "", options: .regularExpression)
+        .replacingOccurrences(of: "^\\.+|\\.+$", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+    let base = base0.isEmpty ? "untitled" : base0
+    let folder = s.tasksFolder
+    var name = base, n = 2
+    while FileManager.default.fileExists(atPath: s.root.appendingPathComponent(joinPath(folder, name + ".md")).path) {
+        guard n <= 999 else { name = "\(base.prefix(50))-\(Int(d.timeIntervalSince1970 * 1000))"; break }
+        name = "\(base)-\(n)"; n += 1
+    }
+    let stamp = taskStamp(d)
+    var due: String?
+    if let day = r.due { due = r.time.map { "\(day)T\($0)" } ?? day }
+    var fm = ["---"]
+    if !(s.titleInFilename && name == base && title == base) { fm.append("\(s.field("title")): \(yaml(title))") }
+    fm += ["\(s.field("status")): \(yaml(s.taskStatus))", "\(s.field("priority")): \(yaml(r.priority ?? s.taskPriority))", "\(s.field("due")):" + (due.map { " \($0)" } ?? "")]
+    if let start = r.start { fm.append("\(s.field("scheduled")): " + (r.startTime.map { "\(start)T\($0)" } ?? start)) }
+    if let project { fm += ["\(s.field("projects")):", "  - \(yaml("[[\(project.path)]]"))"] }
+    fm += ["\(s.field("dateCreated")): \(stamp)", "\(s.field("dateModified")): \(stamp)"]
+    // A task with a time rings "At the time", as LifeWorld's new tasks do.
+    if r.time != nil {
+        fm += ["\(s.field("reminders")):", "  - id: rem_\(Int(d.timeIntervalSince1970 * 1000))", "    type: relative", "    relatedTo: due", "    offset: PT0M"]
+    }
+    fm += ["tags:", "  - \(yaml(s.taskTag))"]
+    if let p = r.plannedDay { fm.append("planned_day: \(p)") }
+    if let h = r.plannedHalf, r.plannedDay != nil || r.due != nil { fm.append("planned_half: \(h)") }
+    fm.append("---")
+    let path = joinPath(folder, name + ".md")
+    try write(fm.joined(separator: "\n") + "\n\n" + (body.isEmpty ? "" : body + "\n"), to: s.root.appendingPathComponent(path), in: s.root)
+    return path
+}
+
+// MARK: what the menu lists
+
+private let closedProjects = ["done", "failed", "dropped", "idea", "cold-storage", "backlog"]  // as LifeWorld's task-card picker
+
+// Areas, then open projects, each A to Z: notes right in LifeWorld's projects folder with "type: project" or "type: area".
+func openProjects(_ s: VaultSettings) -> [ProjectRef] {
+    let dir = s.root.appendingPathComponent(s.projectsFolder)
+    let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+    var out: [(ProjectRef, Bool)] = []
+    for f in files where f.pathExtension == "md" {
+        guard let text = try? String(contentsOf: f, encoding: .utf8) else { continue }
+        let type = frontmatterValue(text, "type")?.lowercased(), status = frontmatterValue(text, "status")?.lowercased() ?? ""
+        guard type == "project" || type == "area", type == "area" || !closedProjects.contains(status) else { continue }
+        let name = f.deletingPathExtension().lastPathComponent
+        out.append((ProjectRef(name: name, path: joinPath(s.projectsFolder, name)), type == "area"))
+    }
+    return out.sorted { ($0.1 ? 0 : 1, $0.0.name.lowercased()) < ($1.1 ? 0 : 1, $1.0.name.lowercased()) }.map(\.0)
+}
+
+// Everyone in LifeWorld's Person folder and below, A to Z.
+func peopleNames(_ s: VaultSettings) -> [String] {
+    let dir = s.root.appendingPathComponent(s.peopleDir)
+    let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])?.compactMap { $0 as? URL } ?? []
+    return Set(files.filter { $0.pathExtension == "md" }.map { $0.deletingPathExtension().lastPathComponent })
+        .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+}
+
+// Every note in the vault (path with ".md"), for "Change where it goes". Hidden folders (.obsidian, .trash) are left out.
+func vaultNotes(_ s: VaultSettings) -> [String] {
+    let root = s.root.standardizedFileURL.path + "/"
+    let files = FileManager.default.enumerator(at: s.root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])?.compactMap { $0 as? URL } ?? []
+    return files.filter { $0.pathExtension == "md" }.map { $0.standardizedFileURL.path.replacingOccurrences(of: root, with: "") }
+        .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+}
+
+// MARK: the menu itself
+
+enum MenuMode { case actions, projects, people, places }
+
+enum MenuPick: Hashable {
+    case dest(Destination), open(MenuMode), project(ProjectRef), person(String)
+}
+
+struct MenuItem: Identifiable, Hashable {
+    var icon: String
+    var title: String
+    var detail = ""
+    var pick: MenuPick
+    var id: String { "\(pick)" }
+}
+
+// The rows for what's typed after the "/": the actions, or a list to pick from, narrowed by the words.
+func menuItems(_ mode: MenuMode, _ query: String, projects: [ProjectRef] = [], people: [String] = [], notes: [String] = []) -> [MenuItem] {
+    let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+    func has(_ s: String) -> Bool { q.isEmpty || s.lowercased().contains(q) }
+    switch mode {
+    case .actions:
+        return [
+            MenuItem(icon: "checkmark.square", title: "Save as a task", detail: "sets the day from your words", pick: .dest(.task)),
+            MenuItem(icon: "sun.max", title: "Add to today's note", pick: .dest(.today)),
+            MenuItem(icon: "clock", title: "Read later", detail: "Inbox, marked to read", pick: .dest(.readLater)),
+            MenuItem(icon: "square.grid.2x2", title: "Link a project", pick: .open(.projects)),
+            MenuItem(icon: "person", title: "Add a person", pick: .open(.people)),
+            MenuItem(icon: "arrow.down.to.line", title: "Change where it goes", pick: .open(.places)),
+        ].filter { has($0.title) }
+    case .projects:
+        return projects.filter { has($0.name) }.prefix(8).map { MenuItem(icon: "square.grid.2x2", title: $0.name, pick: .project($0)) }
+    case .people:
+        var out = people.filter { has($0) }.prefix(8).map { MenuItem(icon: "person", title: $0, pick: .person($0)) }
+        let typed = noteName(query)
+        if !typed.isEmpty, !people.contains(where: { $0.lowercased() == typed.lowercased() }) {
+            out.append(MenuItem(icon: "plus", title: "Add “\(typed)” as a new person", pick: .person(typed)))
+        }
+        return out
+    case .places:
+        let fixed: [Destination] = [.today, .inbox, .task, .readLater]
+        let places = fixed.filter { has($0.label) }.map { MenuItem(icon: $0.icon, title: $0.label, pick: .dest($0)) }
+        guard !q.isEmpty else { return places }
+        let found = notes.filter { ($0 as NSString).lastPathComponent.lowercased().contains(q) }.prefix(6)
+            .map { MenuItem(icon: "doc.text", title: Destination.note($0).label, detail: ($0 as NSString).deletingLastPathComponent, pick: .dest(.note($0))) }
+        return places + found
+    }
+}

@@ -28,6 +28,18 @@ struct VaultSettings {
     var sourceFolder = ""       // LifeWorld's Source type folder; "" = Inbox/Sources
     var personFolder = ""       // LifeWorld's Person type folder; "" = Inbox/People
     var props: [String: [(String, String)]] = [:]  // each type's starting properties, as LifeWorld gives a new note
+    // Tasks and projects, from LifeWorld's settings (Your vault, Projects) and its task fields.
+    var tasksFolder = "Tasks"
+    var projectsFolder = "Projects"
+    var taskSource = "builtin"      // "builtin"/"tasknotes": a note per task; anything else: a "- [ ]" line in the daily note
+    var taskTag = "task"
+    var taskStatus = "open"
+    var taskPriority = "normal"
+    var titleInFilename = true
+    var fields: [String: String] = [:]  // task properties renamed in TaskNotes' field mapping
+    var planOnDay = false           // "Placing on a day" set to plan: checkbox tasks get ⏳, not 📅
+    var checkboxTag = ""
+    func field(_ key: String) -> String { fields[key] ?? key }
 
     var sourcesDir: String { sourceFolder.isEmpty ? joinPath(inboxFolder, "Sources") : sourceFolder }
     // Always the inbox, not the Video type's folder (often a movie library): you file each video yourself.
@@ -107,6 +119,24 @@ func readSettings(_ root: URL) throws -> VaultSettings {
     for t in types {
         guard let name = t["name"] as? String, let p = t["props"] as? [String: Any] else { continue }
         s.props[name] = p.keys.sorted().compactMap { k in (p[k] as? String).map { (k, $0) } }
+    }
+    let lwVault = (lw?["lifeworld"] as? [String: Any])?["vault"] as? [String: Any]
+    let folders = lwVault?["folders"] as? [String: Any]
+    if !cleanFolder(folders?["tasks"]).isEmpty { s.tasksFolder = cleanFolder(folders?["tasks"]) }
+    if !cleanFolder(folders?["projects"]).isEmpty { s.projectsFolder = cleanFolder(folders?["projects"]) }
+    s.planOnDay = (lwVault?["placeOnDay"] as? String) == "plan"
+    let pj = lw?["a4-projects"] as? [String: Any] ?? [:]
+    if let v = pj["source"] as? String, !v.isEmpty { s.taskSource = v }
+    s.checkboxTag = (pj["cbTag"] as? String) ?? ""
+    // Task fields: TaskNotes' own settings when it has a field mapping, else the copy LifeWorld keeps (its rule).
+    var tn = pj["tnSnapshot"] as? [String: Any] ?? [:]
+    if let own = try? json(obs.appendingPathComponent("plugins/tasknotes/data.json")), own["fieldMapping"] is [String: Any] { tn = own }
+    if let v = tn["taskTag"] as? String, !v.isEmpty { s.taskTag = v }
+    if let v = tn["defaultTaskStatus"] as? String, !v.isEmpty { s.taskStatus = v }
+    if let v = tn["defaultTaskPriority"] as? String, !v.isEmpty { s.taskPriority = v }
+    s.titleInFilename = (tn["storeTitleInFilename"] as? Bool) != false
+    for (k, v) in tn["fieldMapping"] as? [String: Any] ?? [:] {
+        if let v = v as? String, !v.trimmingCharacters(in: .whitespaces).isEmpty { s.fields[k] = v }
     }
     return s
 }
@@ -303,18 +333,18 @@ private func linkOrTitle(_ c: Capture) -> String {
     return c.link.map { "[\(t)](\(linkTarget($0)))" } ?? t
 }
 
-private func read(_ url: URL) throws -> String? {
+func read(_ url: URL) throws -> String? {
     guard FileManager.default.fileExists(atPath: url.path) else { return nil }
     guard let s = try? String(contentsOf: url, encoding: .utf8) else { throw VaultError.unreadable(url.lastPathComponent) }
     return s
 }
-private func write(_ s: String, to url: URL, in root: URL) throws {
+func write(_ s: String, to url: URL, in root: URL) throws {
     // A daily note format or folder setting must never lead out of the vault.
     guard url.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/") else { throw VaultError.outside(url.lastPathComponent) }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try s.write(to: url, atomically: true, encoding: .utf8)
 }
-private func frontmatterValue(_ text0: String, _ key: String) -> String? {
+func frontmatterValue(_ text0: String, _ key: String) -> String? {
     let text = text0.replacingOccurrences(of: "\r\n", with: "\n")
     guard text.hasPrefix("---\n"), let end = text.range(of: "\n---", range: text.index(text.startIndex, offsetBy: 3)..<text.endIndex) else { return nil }
     for l in text[..<end.lowerBound].split(separator: "\n") where l.hasPrefix("\(key):") {
@@ -388,28 +418,78 @@ func dailyURL(_ s: VaultSettings, _ d: Date) -> URL {
     s.root.appendingPathComponent(joinPath(s.dailyFolder, formatDate(d, s.dailyFormat) + ".md"))
 }
 
-enum Destination: String, CaseIterable, Identifiable { case today = "Today", inbox = "Inbox"; var id: Self { self } }
+enum Destination: Hashable {
+    case today, inbox, task, readLater, note(String)  // note: a vault path with ".md"
+    var label: String {
+        switch self {
+        case .today: return "Today"
+        case .inbox: return "Inbox"
+        case .task: return "Task"
+        case .readLater: return "Read later"
+        case .note(let p): return ((p as NSString).lastPathComponent as NSString).deletingPathExtension
+        }
+    }
+    var icon: String {
+        switch self {
+        case .today: return "sun.max"
+        case .inbox: return "tray"
+        case .task: return "checkmark.square"
+        case .readLater: return "clock"
+        case .note: return "doc.text"
+        }
+    }
+}
 
-// Writes one capture and returns the vault path of the note it went into.
+// Puts `entry` under the heading in the daily note for `d`, made from the daily note template when it doesn't
+// exist yet. Returns the note's vault path.
+func addToDaily(_ s: VaultSettings, _ d: Date, heading: String, entry: String) throws -> String {
+    let url = dailyURL(s, d)
+    var text = try read(url)
+    if text == nil, !s.dailyTemplate.isEmpty {
+        let tpl = s.root.appendingPathComponent(s.dailyTemplate.hasSuffix(".md") ? s.dailyTemplate : s.dailyTemplate + ".md")
+        text = try read(tpl).map { renderTemplate($0, d, title: formatDate(d, s.dailyFormat)) }
+    }
+    try write(insertUnderHeading(text ?? "", heading: heading, entry: entry, newestOnTop: s.newestOnTop), to: url, in: s.root)
+    return url.path.replacingOccurrences(of: s.root.path + "/", with: "")
+}
+
+// A note's body for a capture: your words, the selection as a quote, then where it came from.
+func captureBody(_ c: Capture, note: String, source: String?, at d: Date) -> String {
+    let entry = dailyEntry(c, note: note, source: source, at: d)
+    // The bullet without its time; the note's own words stay whole (the daily line joins them into one).
+    let quote = entry.components(separatedBy: "\n").dropFirst().map { String($0.dropFirst(2)) }.joined(separator: "\n")
+    let from = dailyEntry(Capture(kind: c.kind, app: c.app, title: c.title, link: c.link, site: c.site, author: c.author, seconds: c.seconds), note: "", source: source, at: d)
+        .replacingOccurrences(of: "^- \\d\\d:\\d\\d  ", with: "", options: .regularExpression)
+    return [note.trimmingCharacters(in: .whitespacesAndNewlines), quote, from.isEmpty ? "" : "From \(from)"].filter { !$0.isEmpty }.joined(separator: "\n\n")
+}
+
+// Writes one capture and returns the vault path of the note it went into. `project` is linked from it;
+// each of `people` your words link to gets a Person note when there isn't one.
 @discardableResult
-func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultSettings, at d: Date = Date()) throws -> String {
+func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultSettings, project: ProjectRef? = nil, people: [String] = [], at d: Date = Date()) throws -> String {
     // What other apps give is one line each (a page title can hold a line break); only the selection keeps its lines.
     var c = c0
     c.app = oneLine(c.app); c.title = oneLine(c.title)
     c.link = c.link.map(oneLine).flatMap { $0.isEmpty ? nil : $0.replacingOccurrences(of: " ", with: "%20") }
     c.site = c.site.map(oneLine); c.author = c.author.map(oneLine); c.published = dayOnly(c.published)
+    if dest == .task, note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw TaskError.noWords }  // before any note is made
     let source = try sourceNote(c, in: s, at: d)
+    for p in people where note.contains("[[\(p)]]") { _ = try personNote(p, in: s) }
+    let line = { dailyEntry(c, note: project.map { "\(note.trimmingCharacters(in: .whitespacesAndNewlines)) [[\($0.name)]]" } ?? note, source: source, at: d) }
     switch dest {
     case .today:
-        let url = dailyURL(s, d)
-        var text = try read(url)
-        if text == nil, !s.dailyTemplate.isEmpty {
-            let tpl = s.root.appendingPathComponent(s.dailyTemplate.hasSuffix(".md") ? s.dailyTemplate : s.dailyTemplate + ".md")
-            text = try read(tpl).map { renderTemplate($0, d, title: formatDate(d, s.dailyFormat)) }
-        }
-        try write(insertUnderHeading(text ?? "", heading: s.heading, entry: dailyEntry(c, note: note, source: source, at: d), newestOnTop: s.newestOnTop), to: url, in: s.root)
-        return url.path.replacingOccurrences(of: s.root.path + "/", with: "")
-    case .inbox:
+        return try addToDaily(s, d, heading: s.heading, entry: line())
+    case .task:
+        return try saveTask(c, note: note, source: source, project: project, in: s, at: d)
+    case .note(let path):
+        let url = s.root.appendingPathComponent(path)
+        guard let text = try read(url) else { throw VaultError.unreadable(path) }
+        let body = text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        let lastLine = body.components(separatedBy: "\n").last ?? ""
+        let gap = body.isEmpty ? "" : lastLine.range(of: "^\\s*([-*+] |>)", options: .regularExpression) != nil ? "\n" : "\n\n"
+        try write(body + gap + line() + "\n", to: url, in: s.root)
+        return path
+    case .inbox, .readLater:
         let firstLine = note.split(separator: "\n").first.map(String.init) ?? ""
         // A first line with nothing a file name can hold ("???") falls back, so the note is never a hidden ".md".
         let title = [firstLine, c.title].map { noteName($0) }.first { !$0.isEmpty } ?? "Capture \(formatDate(d, "YYYY-MM-DD HH-mm"))"
@@ -417,15 +497,11 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
         while FileManager.default.fileExists(atPath: s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md")).path) { name = "\(title) \(n)"; n += 1 }
         var fm = ["---", "type: capture", "created: \(formatDate(d, "YYYY-MM-DD[T]HH:mm"))"]
         if let source { fm.append("source: \(yaml("[[\(source)]]"))") } else if let l = c.link { fm.append("source_url: \(yaml(l))") }
+        if let project { fm.append("project: \(yaml("[[\(project.name)]]"))") }
+        if dest == .readLater { fm += ["tags:", "  - read-later"] }
         fm.append("---")
-        let entry = dailyEntry(c, note: note, source: source, at: d)
-        // The bullet without its time; the note's own words stay whole (the daily line joins them into one).
-        let quote = entry.components(separatedBy: "\n").dropFirst().map { String($0.dropFirst(2)) }.joined(separator: "\n")
-        let from = dailyEntry(Capture(kind: c.kind, app: c.app, title: c.title, link: c.link, site: c.site, author: c.author, seconds: c.seconds), note: "", source: source, at: d)
-            .replacingOccurrences(of: "^- \\d\\d:\\d\\d  ", with: "", options: .regularExpression)
-        let body = [note.trimmingCharacters(in: .whitespacesAndNewlines), quote, from.isEmpty ? "" : "From \(from)"].filter { !$0.isEmpty }.joined(separator: "\n\n")
         let url = s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md"))
-        try write(fm.joined(separator: "\n") + "\n\n" + body + "\n", to: url, in: s.root)
+        try write(fm.joined(separator: "\n") + "\n\n" + captureBody(c, note: note, source: source, at: d) + "\n", to: url, in: s.root)
         return joinPath(s.inboxFolder, name + ".md")
     }
 }

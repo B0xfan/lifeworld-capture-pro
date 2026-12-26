@@ -114,6 +114,61 @@ func selfTest() -> Bool {
     eq(dailyEntry(Capture(kind: .none), note: "Just a thought", source: nil, at: d), "- 10:42  Just a thought", "line: nothing to read")
     eq(dailyEntry(Capture(kind: .none, selection: "one\r## two"), note: "", source: nil, at: d), "- 10:42  \n  > one\n  > ## two", "line: old Mac line breaks stay in the quote")
 
+    // Task words: same answers as LifeWorld's quick add (src/core/quickadd.js) on Saturday 2026-12-26
+    func words(_ text: String) -> String {
+        let r = understand(text, today: "2026-12-26")
+        return [r.title, r.priority ?? "-", r.due ?? "-", r.start ?? "-", r.plannedDay ?? "-", r.plannedHalf ?? "-", r.time ?? "-", r.startTime ?? "-"].joined(separator: "|")
+    }
+    eq(words("call Dana friday 3pm"), "Call Dana|-|2027-01-01|-|-|pm|15:00|-", "task words: weekday and time")
+    eq(words("pay rent tomorrow"), "Pay rent|-|-|-|2026-12-27|-|-|-", "task words: tomorrow is planned, not due")
+    eq(words("dentist next monday at 9:30am"), "Dentist|-|2027-01-04|-|-|am|09:30|-", "task words: next monday")
+    eq(words("review draft due jan 5 !high"), "Review draft|high|2027-01-05|-|-|-|-|-", "task words: due a month day, priority")
+    eq(words("gym this morning"), "Gym|-|-|-|2026-12-26|am|-|-", "task words: this morning")
+    eq(words("read Acts 2:38"), "Read Acts 2:38|-|-|-|-|-|-|-", "task words: a bare colon time stays in the title")
+    eq(words("plan party starts monday 9am"), "Plan party|-|-|2026-12-28|-|-|-|09:00", "task words: the time goes with the start")
+    eq(words("call mom tonight"), "Call mom|-|-|-|2026-12-26|pm|-|-", "task words: tonight")
+    eq(words("ship it 2/1 p1"), "Ship it|high|-|-|2027-02-01|-|-|-", "task words: 2/1 is next year's, p1 is high")
+    eq(words("meet at noon"), "Meet|-|2026-12-26|-|-|am|12:00|-", "task words: noon")
+    eq(words("buy milk sat"), "Buy milk|-|-|-|2027-01-02|-|-|-", "task words: today's weekday is a week ahead")
+    eq(words("sort photos in 3 days evening"), "Sort photos|-|-|-|2026-12-29|pm|-|-", "task words: in 3 days")
+    eq(words("call Sam on 12 feb"), "Call Sam|-|-|-|2027-02-12|-|-|-", "task words: day before month")
+    check(understand("water plants every monday", today: "2026-12-26").repeats, "task words: a repeat is noticed")
+    eq(words("water plants every monday"), "Water plants every monday|-|-|-|-|-|-|-", "task words: a repeat keeps its words and sets no day")
+    check(parseDayWord("2/30", today: "2026-12-26") == nil, "task words: 2/30 is not a day")
+    eq(taskWhen(understand("call Dana friday 3pm", today: "2026-12-26"), today: "2026-12-26"), "Due Fri, Jan 1 2027, 3:00 PM", "task line: due with a time")
+    eq(taskWhen(understand("pay rent tomorrow", today: "2026-12-26"), today: "2026-12-26"), "On tomorrow", "task line: planned")
+    eq(taskWhen(understand("just words", today: "2026-12-26"), today: "2026-12-26"), "No day", "task line: no day")
+    eq(String(taskStamp(d, TimeZone(secondsFromGMT: -21600)!).suffix(6)), "-06:00", "task stamp: offset")
+
+    // The "/" menu rows
+    eq(menuItems(.actions, "ta").map(\.title).joined(separator: "|"), "Save as a task", "menu: typing narrows the actions")
+    eq(menuItems(.people, "lee", people: ["Lee Park", "Dana Ortiz"]).map(\.title).joined(separator: "|"), "Lee Park|Add “lee” as a new person", "menu: a person, and adding a new one")
+    eq(menuItems(.people, "lee park", people: ["Lee Park"]).map(\.title).joined(separator: "|"), "Lee Park", "menu: no new-person row for a name already there")
+    eq(menuItems(.places, "lease", notes: ["Work/Studio lease.md", "Other.md"]).map(\.title).joined(separator: "|"), "Studio lease", "menu: find a note to send it to")
+    eq(menuItems(.projects, "", projects: (1...10).map { ProjectRef(name: "P\($0)", path: "P\($0)") }).count.description, "8", "menu: at most 8 projects")
+    MainActor.assumeIsolated {
+        let m = CaptureModel()
+        m.note = "a/b"; m.noteChanged()
+        check(m.menu == nil, "menu: a / inside a word doesn't open it")
+        m.note = "Call Dana friday 3pm /"; m.noteChanged()
+        check(m.menu == .actions, "menu: a / after a space opens it")
+        m.note += "ta"; m.noteChanged()
+        eq(m.menuQuery, "ta", "menu: reads what's typed after the /")
+        m.choose(m.items[0])
+        check(m.menu == nil && m.dest == .task, "menu: Save as a task picks Task")
+        eq(m.note, "Call Dana friday 3pm ", "menu: the / and what followed are taken out")
+        m.note += "/"; m.noteChanged(); m.note += "x y"; m.noteChanged()
+        check(m.menu == nil, "menu: a space closes the action list")
+        m.note = "Ask "; m.noteChanged(); m.note = "Ask /"; m.noteChanged()
+        m.choose(MenuItem(icon: "", title: "", pick: .open(.people)))
+        check(m.menu == .people && m.note == "Ask /", "menu: Add a person opens the people list")
+        m.note = "Ask /Lee Park"; m.noteChanged()
+        m.choose(MenuItem(icon: "", title: "", pick: .person("Lee Park")))
+        check(m.note == "Ask [[Lee Park]] " && m.people == ["Lee Park"], "menu: a picked person is linked in your words")
+        m.reset(keepWords: false)
+        check(m.note.isEmpty && m.dest == .today && m.people.isEmpty && m.project == nil, "menu: a new capture starts fresh")
+    }
+
     // A scratch vault in a temporary folder
     let fm = FileManager.default
     let tmp = fm.temporaryDirectory.appendingPathComponent("capturepro-selftest-\(getpid())")
@@ -188,6 +243,40 @@ func selfTest() -> Bool {
         try? Data([0xff, 0xfe, 0x00, 0xd8]).write(to: bad)
         do { try saveCapture(Capture(), note: "x", to: .today, in: s, at: d.addingTimeInterval(86400)); check(false, "save: unreadable note refused") }
         catch { check((try? Data(contentsOf: bad)) == Data([0xff, 0xfe, 0x00, 0xd8]), "save: unreadable note left as it was") }
+        // The "/" menu's places
+        let studio = ProjectRef(name: "Studio", path: "Projects/Studio")
+        let tp = try saveCapture(page, note: "Call Dana friday 3pm\nbring the lease", to: .task, in: s, project: studio, at: d)
+        eq(tp, "Tasks/Call Dana.md", "task: a note in LifeWorld's tasks folder")
+        let ms = Int(d.timeIntervalSince1970 * 1000), stamp = taskStamp(d)
+        eq(get(tp), "---\nstatus: open\npriority: normal\ndue: 2027-01-01T15:00\nprojects:\n  - \"[[Projects/Studio]]\"\ndateCreated: \(stamp)\ndateModified: \(stamp)\nreminders:\n  - id: rem_\(ms)\n    type: relative\n    relatedTo: due\n    offset: PT0M\ntags:\n  - task\nplanned_half: pm\n---\n\nbring the lease\n\n> The best tool\n> asks for nothing.\n\nFrom [[Notes that last]]\n", "task: fields as LifeWorld writes them")
+        check(stamp.hasPrefix("2026-12-26T10:42:05.000"), "task: time stamp")
+        eq(try saveCapture(Capture(), note: "Call Dana", to: .task, in: s, at: d), "Tasks/Call Dana-2.md", "task: never overwrites a task")
+        check(get("Tasks/Call Dana-2.md").contains("\ndue:\n") && !get("Tasks/Call Dana-2.md").contains("reminders"), "task: no day, no reminder")
+        do { try saveCapture(page, note: "  ", to: .task, in: s, at: d); check(false, "task: empty words refused") }
+        catch { check(!fm.fileExists(atPath: root.appendingPathComponent("Tasks/untitled.md").path), "task: empty words refused, nothing written") }
+        do { try saveCapture(Capture(), note: "tomorrow 3pm", to: .task, in: s, at: d); check(false, "task: only a day refused") } catch { check(error.localizedDescription == TaskError.onlyWhen.localizedDescription, "task: only a day refused") }
+        var cb = s; cb.taskSource = "checkbox"; cb.checkboxTag = "todo"
+        let cbPath = try saveCapture(Capture(), note: "Pay rent 12/30", to: .task, in: cb, project: studio, at: d)
+        eq(cbPath, "Daily/12-30-2026.md", "task: a checkbox vault puts it in that day's note")
+        check(get(cbPath).contains("## Tasks\n\n- [ ] Pay rent [[Studio]] #todo 📅 2026-12-30\n"), "task: the checkbox line")
+        let rl = try saveCapture(page, note: "Long read", to: .readLater, in: s, project: studio, at: d)
+        eq(get(rl), "---\ntype: capture\ncreated: 2026-12-26T10:42\nsource: \"[[Notes that last]]\"\nproject: \"[[Studio]]\"\ntags:\n  - read-later\n---\n\nLong read\n\n> The best tool\n> asks for nothing.\n\nFrom [[Notes that last]]\n", "read later: an inbox note marked to read")
+        put("Work/Studio lease.md", "# Lease\n\n- first\n")
+        try saveCapture(Capture(), note: "Ask [[Lee Park]]", to: .note("Work/Studio lease.md"), in: s, people: ["Lee Park", "Not Linked"], at: d)
+        eq(get("Work/Studio lease.md"), "# Lease\n\n- first\n- 10:42  Ask [[Lee Park]]\n", "note: added to the end of a picked note")
+        check(fm.fileExists(atPath: root.appendingPathComponent("People/Lee Park.md").path), "person: a picked person gets a Person note")
+        check(!fm.fileExists(atPath: root.appendingPathComponent("People/Not Linked.md").path), "person: one taken out of the words gets none")
+        do { try saveCapture(Capture(), note: "x", to: .note("Gone.md"), in: s, at: d); check(false, "note: a missing note refused") }
+        catch { check(!fm.fileExists(atPath: root.appendingPathComponent("Gone.md").path), "note: a missing note is not made") }
+        try saveCapture(Capture(), note: "Glaze test", to: .today, in: s, project: studio, at: d)
+        check(get("Daily/12-26-2026.md").contains("- 10:42  Glaze test [[Studio]]"), "today: a linked project goes on the line")
+        put("Projects/Studio.md", "---\ntype: project\nstatus: active\n---\n")
+        put("Projects/Old.md", "---\ntype: project\nstatus: done\n---\n")
+        put("Projects/Home.md", "---\ntype: area\n---\n")
+        put("Projects/Plain.md", "Just a note\n")
+        eq(openProjects(s).map(\.name).joined(separator: "|"), "Home|Studio", "projects: areas first, open projects only")
+        check(vaultNotes(s).contains("Work/Studio lease.md") && !vaultNotes(s).contains(where: { $0.hasPrefix(".obsidian") }), "notes: every note, hidden folders left out")
+
         // A damaged settings file stops the save instead of quietly using defaults.
         put(".obsidian/plugins/lifeworld-capture/data.json", #"{"inboxFolder":"#)
         do { _ = try readSettings(root); check(false, "settings: a damaged file is refused") }
@@ -226,6 +315,23 @@ func selfTest() -> Bool {
             snap(CaptureView(model: m).padding(30).background(Color(red: 0.42, green: 0.56, blue: 0.66)), "capture-\(name)-\(look)", appearance, to: folder)
         }
     }
+    // The "/" menu: the actions, a project list, a person being added, a note being found, and a task picked.
+    let bg = Color(red: 0.42, green: 0.56, blue: 0.66)
+    let mail = samples[2].1
+    let menus: [(String, (CaptureModel) -> Void)] = [
+        ("actions", { $0.note = "Call Dana friday 3pm about the lease /"; $0.noteChanged() }),
+        ("projects", { $0.note = "Glaze order /"; $0.noteChanged(); $0.lists = ([ProjectRef(name: "Home", path: "P/Home"), ProjectRef(name: "Spring show", path: "P/Spring show"), ProjectRef(name: "Studio lease", path: "P/Studio lease")], [], []); $0.menu = .projects; $0.pick = 1 }),
+        ("people", { $0.note = "Ask /"; $0.noteChanged(); $0.lists = ([], ["Lee Park", "Maya Chen"], []); $0.menu = .people; $0.note = "Ask /lee" }),
+        ("places", { $0.note = "Lease notes /"; $0.noteChanged(); $0.lists = ([], [], ["Work/Studio lease.md", "Work/Lease renewal 2027.md"]); $0.menu = .places; $0.note = "Lease notes /lease" }),
+        ("task", { $0.note = "Call Dana friday 3pm about the lease"; $0.dest = .task; $0.project = ProjectRef(name: "Studio lease", path: "P/Studio lease") }),
+    ]
+    for (name, set) in menus {
+        let m = CaptureModel()
+        m.capture = mail
+        set(m)
+        snap(CaptureView(model: m).padding(30).background(bg), "menu-\(name)-dark", .darkAqua, to: folder)
+    }
+
     let ask = CaptureModel()
     ask.needsAccess = true
     snap(CaptureView(model: ask).padding(30).background(Color(red: 0.42, green: 0.56, blue: 0.66)), "capture-needs-access-dark", .darkAqua, to: folder)

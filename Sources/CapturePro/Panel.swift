@@ -1,6 +1,7 @@
 // The capture window (approved mockup "LifeWorld Capture Pro mockup"): a dark floating panel with your
 // selection as a quote, a box for your thought, where it came from, and where it goes.
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 @MainActor @Observable final class CaptureModel {
@@ -13,6 +14,58 @@ import SwiftUI
     var onSave: () -> Void = {}
     var onClose: () -> Void = {}
     var onOpenAccess: () -> Void = {}
+
+    // The "/" menu. It reads what's typed after the "/" at the end of your words.
+    // shortcut: a "/" typed in the middle of the text doesn't open it; add cursor tracking if people ask.
+    var project: ProjectRef?
+    var people: [String] = []       // picked from the menu; each gets a Person note if it has none
+    var vault: VaultSettings?
+    var menu: MenuMode?
+    var menuAnchor = ""             // your words up to and including the "/"
+    var pick = 0                    // the highlighted row
+    var lists: (projects: [ProjectRef], people: [String], notes: [String])?
+
+    var menuQuery: String { note.hasPrefix(menuAnchor) ? String(note.dropFirst(menuAnchor.count)) : "" }
+    var items: [MenuItem] {
+        guard let menu else { return [] }
+        return menuItems(menu, menuQuery, projects: lists?.projects ?? [], people: lists?.people ?? [], notes: lists?.notes ?? [])
+    }
+
+    func reset(keepWords: Bool) {
+        if !keepWords { note = ""; dest = .today; project = nil; people = [] }
+        menu = nil; lists = nil
+    }
+
+    func noteChanged() {
+        if menu != nil {
+            let q = menuQuery
+            if !note.hasPrefix(menuAnchor) || q.contains("\n") || (menu == .actions && q.contains(" ")) { menu = nil }
+            pick = 0
+        } else if note.hasSuffix("/"), note.count == 1 || note.dropLast().last?.isWhitespace == true {
+            menuAnchor = note; menu = .actions; pick = 0
+        }
+    }
+
+    func move(_ by: Int) {
+        let n = items.count
+        if n > 0 { pick = (pick + by + n) % n }
+    }
+
+    func choose(_ item: MenuItem) {
+        let words = String(menuAnchor.dropLast())  // your words without the "/" and what followed it
+        switch item.pick {
+        case .open(let mode):
+            if lists == nil, let v = vault { lists = (openProjects(v), peopleNames(v), vaultNotes(v)) }
+            menu = mode; pick = 0; note = menuAnchor
+            return
+        case .dest(let d): dest = d; note = words
+        case .project(let p): project = p; note = words
+        case .person(let name):
+            if !people.contains(name) { people.append(name) }
+            note = words + "[[\(name)]] "
+        }
+        menu = nil
+    }
 
     var canSave: Bool {
         !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -45,15 +98,29 @@ struct CaptureView: View {
                         .scrollIndicators(.never)  // a Mac set to always show scroll bars drew a grey strip here
                         .foregroundStyle(ink)
                         .accessibilityLabel("Your note")
+                        .onChange(of: model.note) { model.noteChanged() }
                 }
                 .font(.system(size: 17))
                 .frame(minHeight: 70, maxHeight: 160)
-                SourcePills(capture: model.capture, reading: model.reading)
+                HStack(spacing: 6) {
+                    SourcePills(capture: model.capture, reading: model.reading)
+                    if let p = model.project {
+                        Button { model.project = nil } label: {
+                            Label("Project: \(p.name)", systemImage: "square.grid.2x2")
+                                .font(.system(size: 12)).lineLimit(1).foregroundStyle(ink)
+                                .padding(.horizontal, 9).padding(.vertical, 3)
+                                .background(accent.opacity(0.22), in: .capsule)
+                        }
+                        .buttonStyle(.plain).help("Click to unlink the project")
+                    }
+                }
             }
             .padding(12)
             .background(Color.white.opacity(0.04), in: .rect(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.14)))
             .padding([.horizontal, .top], 14)
+
+            if model.menu != nil { MenuList(model: model).padding(.horizontal, 14).padding(.top, 6) }
 
             if model.needsAccess {
                 HStack(spacing: 10) {
@@ -79,12 +146,15 @@ struct CaptureView: View {
 
             HStack {
                 Picker("Where it goes", selection: $model.dest) {
-                    Label("Today", systemImage: "sun.max").tag(Destination.today)
-                    Label("Inbox", systemImage: "tray").tag(Destination.inbox)
+                    ForEach(places, id: \.self) { Label($0.label, systemImage: $0.icon).tag($0) }
                 }
                 .labelsHidden()
-                .frame(width: 110)  // fixedSize measured it too narrow and cut "Today" to "T…"
-                .help("Where it goes: ⌘1 Today, ⌘2 Inbox")
+                .frame(width: 140)  // fixedSize measured it too narrow and cut "Today" to "T…"
+                .help("Where it goes: ⌘1 Today, ⌘2 Inbox, ⌘3 Task, ⌘4 Read later")
+                if model.dest == .task {
+                    Text(taskWhen(understand(oneLine(model.note.split(separator: "\n").first.map(String.init) ?? ""), today: formatDate(Date(), "YYYY-MM-DD")), today: formatDate(Date(), "YYYY-MM-DD")))
+                        .font(.system(size: 13)).foregroundStyle(mute).lineLimit(1)
+                }
                 Spacer()
                 Button("Close") { model.onClose() }
                     .keyboardShortcut(.cancelAction)
@@ -108,12 +178,62 @@ struct CaptureView: View {
             .background {
                 Button("") { model.dest = .today }.keyboardShortcut("1", modifiers: .command).hidden()
                 Button("") { model.dest = .inbox }.keyboardShortcut("2", modifiers: .command).hidden()
+                Button("") { model.dest = .task }.keyboardShortcut("3", modifiers: .command).hidden()
+                Button("") { model.dest = .readLater }.keyboardShortcut("4", modifiers: .command).hidden()
             }
         }
         .frame(width: 620)
         .background(Color(red: 0.125, green: 0.129, blue: 0.149).opacity(0.97), in: .rect(cornerRadius: 14))
         .environment(\.colorScheme, .dark)
         .onAppear { typing = true }
+    }
+
+    // The fixed places, plus the note picked from the "/" menu.
+    private var places: [Destination] {
+        let fixed: [Destination] = [.today, .inbox, .task, .readLater]
+        return fixed.contains(model.dest) ? fixed : fixed + [model.dest]
+    }
+}
+
+// The list under the note box while the "/" menu is open. Arrow keys and Return work through PanelController.
+private struct MenuList: View {
+    @Bindable var model: CaptureModel
+    var body: some View {
+        let items = model.items
+        VStack(alignment: .leading, spacing: 0) {
+            if let head = heading {
+                Text(head).font(.system(size: 11, weight: .semibold)).foregroundStyle(mute).padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
+            }
+            if items.isEmpty {
+                Text(model.menu == .people ? "Type a name" : "Nothing matches").font(.system(size: 13)).foregroundStyle(mute).padding(10)
+            }
+            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                Button { model.choose(item) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: item.icon).frame(width: 18).foregroundStyle(i == model.pick ? ink : mute)
+                        Text(item.title).foregroundStyle(ink)
+                        if !item.detail.isEmpty { Text(item.detail).foregroundStyle(mute).truncationMode(.head) }
+                        Spacer(minLength: 0)
+                    }
+                    .font(.system(size: 14)).lineLimit(1)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(i == model.pick ? accent.opacity(0.28) : .clear, in: .rect(cornerRadius: 6))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.12)))
+    }
+    private var heading: String? {
+        switch model.menu {
+        case .projects: return "LINK A PROJECT"
+        case .people: return "ADD A PERSON"
+        case .places: return "WHERE IT GOES · type to find a note"
+        default: return nil
+        }
     }
 }
 
@@ -183,6 +303,30 @@ final class CapturePanel: NSPanel {
 
 @MainActor final class PanelController {
     let model = CaptureModel()
+    private var keys: Any?
+
+    // While the "/" menu is open, the arrows, Return, Tab and Esc work the menu instead of the note box.
+    init() {
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            let code = Int(e.keyCode), cmd = e.modifierFlags.contains(.command)
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let self, self.model.menu != nil, self.isOpen, !cmd else { return false }
+                let m = self.model
+                switch code {
+                case kVK_DownArrow: m.move(1)
+                case kVK_UpArrow: m.move(-1)
+                case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab:
+                    let items = m.items
+                    guard items.indices.contains(m.pick) else { return code != kVK_Tab }
+                    m.choose(items[m.pick])
+                case kVK_Escape: m.menu = nil
+                default: return false
+                }
+                return true
+            }
+            return handled ? nil : e
+        }
+    }
     private lazy var panel: CapturePanel = {
         let p = CapturePanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 300),
                              styleMask: [.nonactivatingPanel, .fullSizeContentView, .borderless], backing: .buffered, defer: false)
