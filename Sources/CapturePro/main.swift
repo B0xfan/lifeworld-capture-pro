@@ -154,17 +154,17 @@ func selfTest() -> Bool {
         var win = page; win.title = "Windows page"; win.link = "https://win.example/a"
         try saveCapture(win, note: "", to: .today, in: s, at: d)
         check(!fm.fileExists(atPath: root.appendingPathComponent("01 Inbox/Sources/Windows page (Slow Reads).md").path), "save: a Source note with Windows line ends is found")
-        // A daily note that can't be read as text is never replaced.
-        // Page details are one line each, so a title or author can't add lines to a note.
-        var odd = page; odd.title = "Odd\n## Heading"; odd.author = "Eve\n---"; odd.link = "https://odd.example/x"
-        try saveCapture(odd, note: "", to: .today, in: s, at: d)
-        check(get("01 Inbox/Sources/Odd ## Heading.md").contains("type: source") || get("01 Inbox/Sources/Odd Heading.md").contains("type: source"), "save: a title with a line break still makes one Source note")
+        // Details from other apps are one line each, so a title or site can't add lines to a note.
+        try saveCapture(Capture(kind: .other, app: "X", title: "Odd\n## Heading"), note: "", to: .today, in: s, at: d)
         check(!get("Daily/12-26-2026.md").contains("\n## Heading"), "save: a title's line break never becomes a heading")
-        check(fm.fileExists(atPath: root.appendingPathComponent("People/Eve ---.md").path) || fm.fileExists(atPath: root.appendingPathComponent("People/Eve.md").path), "save: an author's line break never splits the frontmatter")
+        var odd = page; odd.title = "Odd"; odd.site = "Eve\n---"; odd.link = "https://odd.example/x"
+        try saveCapture(odd, note: "", to: .today, in: s, at: d)
+        check(get("01 Inbox/Sources/Odd.md").contains("\nsite: Eve ---\n"), "save: a line break never splits the frontmatter")
         // A daily note setting that leads out of the vault is refused.
         var out = s; out.dailyFolder = ""; out.dailyFormat = "[../../escape]"
         do { try saveCapture(Capture(), note: "x", to: .today, in: out, at: d); check(false, "save: outside the vault refused") }
         catch { check(!fm.fileExists(atPath: tmp.appendingPathComponent("escape.md").path) && !fm.fileExists(atPath: tmp.deletingLastPathComponent().appendingPathComponent("escape.md").path), "save: nothing written outside the vault") }
+        // A daily note that can't be read as text is never replaced.
         let bad = dailyURL(s, d.addingTimeInterval(86400))
         try? fm.createDirectory(at: bad.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? Data([0xff, 0xfe, 0x00, 0xd8]).write(to: bad)
