@@ -53,8 +53,8 @@ func parseDayWord(_ w: String, today: String) -> String? {
     if x == "tomorrow" || x == "tmrw" { return addDays(today, 1) }
     if x == "yesterday" { return addDays(today, -1) }
     if x == "next week" { let n = (8 - weekdayOf(today)) % 7; return addDays(today, n == 0 ? 7 : n) }
-    if let m = groups("^in (\\d{1,3}) (day|days|week|weeks)$", x) { return addDays(today, Int(m[1])! * (m[2].hasPrefix("week") ? 7 : 1)) }
-    if let m = groups("^(\\d{4})-(\\d{1,2})-(\\d{1,2})$", x) { return validDay(Int(m[1])!, Int(m[2])!, Int(m[3])!) }
+    if let m = groups("^in ([0-9]{1,3}) (day|days|week|weeks)$", x) { return addDays(today, Int(m[1])! * (m[2].hasPrefix("week") ? 7 : 1)) }
+    if let m = groups("^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})$", x) { return validDay(Int(m[1])!, Int(m[2])!, Int(m[3])!) }
     // A weekday is its next one (a week ahead when it is today); "next <weekday>" adds a week.
     if let m = groups("^(next |this )?([a-z]+)$", x), let i = dowIndex(m[2]) {
         let base = nextDow(today, i, skipToday: true)
@@ -65,9 +65,9 @@ func parseDayWord(_ w: String, today: String) -> String? {
         guard let s = validDay(year, mo, d) else { return nil }
         return s < today ? validDay(year + 1, mo, d) : s
     }
-    if let m = groups("^([a-z]{3})[a-z]* (\\d{1,2})(?:st|nd|rd|th)?$", x), let mon = monNames.firstIndex(of: m[1]) { return ahead(mon + 1, Int(m[2])!) }
-    if let m = groups("^(\\d{1,2})(?:st|nd|rd|th)? ([a-z]{3})[a-z]*$", x), let mon = monNames.firstIndex(of: m[2]) { return ahead(mon + 1, Int(m[1])!) }
-    if let m = groups("^(\\d{1,2})/(\\d{1,2})$", x) { return ahead(Int(m[1])!, Int(m[2])!) }
+    if let m = groups("^([a-z]{3})[a-z]* ([0-9]{1,2})(?:st|nd|rd|th)?$", x), let mon = monNames.firstIndex(of: m[1]) { return ahead(mon + 1, Int(m[2])!) }
+    if let m = groups("^([0-9]{1,2})(?:st|nd|rd|th)? ([a-z]{3})[a-z]*$", x), let mon = monNames.firstIndex(of: m[2]) { return ahead(mon + 1, Int(m[1])!) }
+    if let m = groups("^([0-9]{1,2})/([0-9]{1,2})$", x) { return ahead(Int(m[1])!, Int(m[2])!) }
     return nil
 }
 
@@ -76,7 +76,7 @@ func parseClock(_ s: String) -> String? {
     let x = s.lowercased().replacingOccurrences(of: ".", with: "").replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
     if x == "noon" { return "12:00" }
     if x == "midnight" { return "00:00" }
-    if let m = groups("^(\\d{1,2})(?::(\\d{2}))?(am|pm)$", x) {
+    if let m = groups("^([0-9]{1,2})(?::([0-9]{2}))?(am|pm)$", x) {
         var h = Int(m[1])!
         let mi = Int(m[2]) ?? 0
         guard (1...12).contains(h), mi <= 59 else { return nil }
@@ -84,12 +84,12 @@ func parseClock(_ s: String) -> String? {
         if m[3] == "am" && h == 12 { h = 0 }
         return String(format: "%02d:%02d", h, mi)
     }
-    if let m = groups("^(\\d{1,2}):(\\d{2})$", x), let h = Int(m[1]), let mi = Int(m[2]), h <= 23, mi <= 59 { return String(format: "%02d:%02d", h, mi) }
+    if let m = groups("^([0-9]{1,2}):([0-9]{2})$", x), let h = Int(m[1]), let mi = Int(m[2]), h <= 23, mi <= 59 { return String(format: "%02d:%02d", h, mi) }
     return nil
 }
 
-private let dayRE = "(today|tonight|tomorrow|tmrw|next week|in \\d{1,3} (?:days?|weeks?)|\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}/\\d{1,2}|(?:next |this )?(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \\d{1,2}(?:st|nd|rd|th)?|\\d{1,2}(?:st|nd|rd|th)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)"
-private let repeatRE = "\\severy (other day|other week|other month|day|daily|weekdays?|week|weekly|month|monthly|year|yearly|\\d{1,3} (?:days?|weeks?|months?|years?)|(?:other |2nd |second )?(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*(?:\\s*(?:,|and|&)\\s*(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*)*)\\b"
+private let dayRE = "(today|tonight|tomorrow|tmrw|next week|in [0-9]{1,3} (?:days?|weeks?)|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}|[0-9]{1,2}/[0-9]{1,2}|(?:next |this )?(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* [0-9]{1,2}(?:st|nd|rd|th)?|[0-9]{1,2}(?:st|nd|rd|th)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)"
+private let repeatRE = "\\severy (other day|other week|other month|day|daily|weekdays?|week|weekly|month|monthly|year|yearly|[0-9]{1,3} (?:days?|weeks?|months?|years?)|(?:other |2nd |second )?(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*(?:\\s*(?:,|and|&)\\s*(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*)*)\\b"
 
 // What LifeWorld's quick add reads from a task's words.
 struct TaskWords: Equatable {
@@ -115,7 +115,6 @@ func understand(_ text: String, today: String) -> TaskWords {
         if let f = r.title.first { r.title = f.uppercased() + r.title.dropFirst() }
         return r
     }
-    if groups(repeatRE, s) != nil { r.repeats = true; return finish() }
     // The first match the reader accepts is cut out of the title; a match it can't read stays in the words.
     func cut(_ pattern: String, _ read: ([String]) -> Bool) {
         let re = try! NSRegularExpression(pattern: pattern, options: .caseInsensitive)
@@ -130,11 +129,21 @@ func understand(_ text: String, today: String) -> TaskWords {
     }
     cut("\\s!(high|low|none|normal)\\b") { r.priority = $0[1].lowercased(); return true }
     cut("\\s(p1|p2|p3|p4)\\b") { r.priority = ["p1": "high", "p2": "normal", "p3": "low", "p4": "none"][$0[1].lowercased()]; return true }
+    // A repeat LifeWorld can read ("every sunset" isn't one) leaves its words in the title and sets no day.
+    cut(repeatRE) { g in
+        let w = g[1].lowercased()
+        let days = w.replacingOccurrences(of: "^(other |2nd |second )", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\\s*(,|and|&)\\s*", with: ",", options: .regularExpression).split(separator: ",")
+        r.repeats = groups("^(other day|other week|other month|day|daily|weekdays?|week|weekly|month|monthly|year|yearly|[0-9]{1,3} [a-z]+)$", w) != nil
+            || (!days.isEmpty && days.allSatisfy { dowIndex(String($0)) != nil })
+        return false
+    }
+    if r.repeats { return finish() }
     cut("\\s(?:starts?|start on|starting|from) \(dayRE)\\b") { g in parseDayWord(g[1], today: today).map { r.start = $0 } != nil }
     cut("\\s(?:due|by) \(dayRE)\\b") { g in parseDayWord(g[1], today: today).map { r.due = $0 } != nil }
     // "3pm", "at 9:30am", "4 p.m.", or "at 15:30" / "at noon" (a bare colon time needs "at": "Read Acts 2:38").
-    cut("\\s(?:at\\s)?(\\d{1,2}(?::\\d{2})?\\s?(?:am|pm|a\\.m\\.|p\\.m\\.))(?=\\s)") { g in parseClock(g[1]).map { r.time = $0 } != nil }
-    if r.time == nil { cut("\\sat\\s(\\d{1,2}:\\d{2}|noon|midnight)(?=\\s)") { g in parseClock(g[1]).map { r.time = $0 } != nil } }
+    cut("\\s(?:at\\s)?([0-9]{1,2}(?::[0-9]{2})?\\s?(?:am|pm|a\\.m\\.|p\\.m\\.))(?=\\s)") { g in parseClock(g[1]).map { r.time = $0 } != nil }
+    if r.time == nil { cut("\\sat\\s([0-9]{1,2}:[0-9]{2}|noon|midnight)(?=\\s)") { g in parseClock(g[1]).map { r.time = $0 } != nil } }
     cut("\\s(?:in the |this )?(morning|afternoon|evening|tonight)\\b") { g in
         let w = g[1].lowercased()
         r.plannedHalf = w == "morning" ? "am" : "pm"

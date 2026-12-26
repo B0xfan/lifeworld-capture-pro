@@ -134,6 +134,10 @@ func selfTest() -> Bool {
     eq(words("call Sam on 12 feb"), "Call Sam|-|-|-|2027-02-12|-|-|-", "task words: day before month")
     check(understand("water plants every monday", today: "2026-12-26").repeats, "task words: a repeat is noticed")
     eq(words("water plants every monday"), "Water plants every monday|-|-|-|-|-|-|-", "task words: a repeat keeps its words and sets no day")
+    eq(words("watch every sunset tomorrow"), "Watch every sunset|-|-|-|2026-12-27|-|-|-", "task words: every sunset is not a repeat")
+    eq(words("water plants every monday !high"), "Water plants every monday|high|-|-|-|-|-|-", "task words: a repeat keeps its priority")
+    check(understand("stretch every weekday", today: "2026-12-26").repeats, "task words: every weekday repeats")
+    eq(words("call Mo in ３ days 3pm"), "Call Mo in ３ days|-|2026-12-26|-|-|pm|15:00|-", "task words: full-width digits are left alone, no crash")
     check(parseDayWord("2/30", today: "2026-12-26") == nil, "task words: 2/30 is not a day")
     eq(taskWhen(understand("call Dana friday 3pm", today: "2026-12-26"), today: "2026-12-26"), "Due Fri, Jan 1 2027, 3:00 PM", "task line: due with a time")
     eq(taskWhen(understand("pay rent tomorrow", today: "2026-12-26"), today: "2026-12-26"), "On tomorrow", "task line: planned")
@@ -254,7 +258,7 @@ func selfTest() -> Bool {
         check(get("Tasks/Call Dana-2.md").contains("\ndue:\n") && !get("Tasks/Call Dana-2.md").contains("reminders"), "task: no day, no reminder")
         do { try saveCapture(page, note: "  ", to: .task, in: s, at: d); check(false, "task: empty words refused") }
         catch { check(!fm.fileExists(atPath: root.appendingPathComponent("Tasks/untitled.md").path), "task: empty words refused, nothing written") }
-        do { try saveCapture(Capture(), note: "tomorrow 3pm", to: .task, in: s, at: d); check(false, "task: only a day refused") } catch { check(error.localizedDescription == TaskError.onlyWhen.localizedDescription, "task: only a day refused") }
+        do { try saveCapture(Capture(kind: .page, app: "Safari", title: "Only when", link: "https://when.example/x"), note: "tomorrow 3pm", to: .task, in: s, at: d); check(false, "task: only a day refused") } catch { check(error.localizedDescription == TaskError.onlyWhen.localizedDescription && !fm.fileExists(atPath: root.appendingPathComponent("01 Inbox/Sources/Only when.md").path), "task: only a day refused, no Source note left behind") }
         var cb = s; cb.taskSource = "checkbox"; cb.checkboxTag = "todo"
         let cbPath = try saveCapture(Capture(), note: "Pay rent 12/30", to: .task, in: cb, project: studio, at: d)
         eq(cbPath, "Daily/12-30-2026.md", "task: a checkbox vault puts it in that day's note")

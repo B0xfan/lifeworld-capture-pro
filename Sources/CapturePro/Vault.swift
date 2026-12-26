@@ -472,7 +472,10 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
     c.app = oneLine(c.app); c.title = oneLine(c.title)
     c.link = c.link.map(oneLine).flatMap { $0.isEmpty ? nil : $0.replacingOccurrences(of: " ", with: "%20") }
     c.site = c.site.map(oneLine); c.author = c.author.map(oneLine); c.published = dayOnly(c.published)
-    if dest == .task, note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw TaskError.noWords }  // before any note is made
+    if dest == .task {  // before any note is made
+        guard let first = note.components(separatedBy: .newlines).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { throw TaskError.noWords }
+        if understand(oneLine(first), today: formatDate(d, "YYYY-MM-DD")).title.isEmpty { throw TaskError.onlyWhen }
+    }
     let source = try sourceNote(c, in: s, at: d)
     for p in people where note.contains("[[\(p)]]") { _ = try personNote(p, in: s) }
     let line = { dailyEntry(c, note: project.map { "\(note.trimmingCharacters(in: .whitespacesAndNewlines)) [[\($0.name)]]" } ?? note, source: source, at: d) }

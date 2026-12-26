@@ -55,7 +55,16 @@ import SwiftUI
         let words = String(menuAnchor.dropLast())  // your words without the "/" and what followed it
         switch item.pick {
         case .open(let mode):
-            if lists == nil, let v = vault { lists = (openProjects(v), peopleNames(v), vaultNotes(v)) }
+            if let v = vault {  // only the list asked for: reading every note of a big vault takes a moment
+                var l = lists ?? ([], [], [])
+                switch mode {
+                case .projects where l.projects.isEmpty: l.projects = openProjects(v)
+                case .people where l.people.isEmpty: l.people = peopleNames(v)
+                case .places where l.notes.isEmpty: l.notes = vaultNotes(v)
+                default: break
+                }
+                lists = l
+            }
             menu = mode; pick = 0; note = menuAnchor
             return
         case .dest(let d): dest = d; note = words
@@ -308,16 +317,18 @@ final class CapturePanel: NSPanel {
     // While the "/" menu is open, the arrows, Return, Tab and Esc work the menu instead of the note box.
     init() {
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            let code = Int(e.keyCode), cmd = e.modifierFlags.contains(.command)
+            let code = Int(e.keyCode), cmd = e.modifierFlags.contains(.command), win = e.windowNumber
             let handled = MainActor.assumeIsolated { () -> Bool in
-                guard let self, self.model.menu != nil, self.isOpen, !cmd else { return false }
+                guard let self, self.model.menu != nil, self.isOpen, !cmd, win == self.panel.windowNumber else { return false }
+                // Keys that are finishing a Japanese or Chinese word belong to the typing, not the menu.
+                if (self.panel.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
                 let m = self.model
                 switch code {
                 case kVK_DownArrow: m.move(1)
                 case kVK_UpArrow: m.move(-1)
                 case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab:
                     let items = m.items
-                    guard items.indices.contains(m.pick) else { return code != kVK_Tab }
+                    guard items.indices.contains(m.pick) else { m.menu = nil; return false }  // nothing to pick: the key types as usual
                     m.choose(items[m.pick])
                 case kVK_Escape: m.menu = nil
                 default: return false
