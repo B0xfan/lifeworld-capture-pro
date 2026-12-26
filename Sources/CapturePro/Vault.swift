@@ -41,21 +41,25 @@ struct VaultSettings {
 }
 
 enum VaultError: LocalizedError {
-    case noVault, unreadable(String), outside(String)
+    case noVault, unreadable(String), outside(String), badSettings(String)
     var errorDescription: String? {
         switch self {
         case .noVault: return "No Obsidian vault with LifeWorld was found."
         case .unreadable(let p): return "Could not read \(p), so nothing was written to it."
         case .outside(let p): return "\(p) is outside the vault, so nothing was written."
+        case .badSettings(let p): return "The settings file \(p) could not be read, so nothing was saved."
         }
     }
 }
 
 // MARK: finding the vault and its settings
 
-private func json(_ url: URL) -> [String: Any]? {
-    guard let d = try? Data(contentsOf: url) else { return nil }
-    return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+// No file: nil, so defaults apply. A file that is there but can't be read (damaged, half-written) is an error.
+private func json(_ url: URL) throws -> [String: Any]? {
+    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    guard let d = try? Data(contentsOf: url), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+    else { throw VaultError.badSettings(url.pathComponents.suffix(2).joined(separator: "/")) }
+    return o
 }
 // A folder as typed -> "a/b": no leading, trailing or doubled slash, no "." or ".." step (LifeWorld's rule).
 private func cleanFolder(_ v: Any?) -> String {
@@ -66,7 +70,7 @@ private func cleanFolder(_ v: Any?) -> String {
 // Obsidian's own list of vaults (the self-test passes a scratch one).
 func findVault(obsidianJSON: URL = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/obsidian/obsidian.json")) -> URL? {
-    guard let vaults = json(obsidianJSON)?["vaults"] as? [String: [String: Any]] else { return nil }
+    guard let vaults = (try? json(obsidianJSON))?["vaults"] as? [String: [String: Any]] else { return nil }
     let fm = FileManager.default
     let withLW = vaults.values.compactMap { v -> (URL, Bool, Double)? in
         guard let p = v["path"] as? String else { return nil }
@@ -79,15 +83,15 @@ func findVault(obsidianJSON: URL = FileManager.default.homeDirectoryForCurrentUs
 
 // Daily notes from the free LifeWorld Capture plugin's own choices when it has them, else Obsidian's Daily
 // notes settings; folders from LifeWorld's Source and Video types. Read only: never writes any settings file.
-func readSettings(_ root: URL) -> VaultSettings {
+func readSettings(_ root: URL) throws -> VaultSettings {
     var s = VaultSettings(root: root)
     let obs = root.appendingPathComponent(".obsidian")
-    if let dn = json(obs.appendingPathComponent("daily-notes.json")) {
+    if let dn = try json(obs.appendingPathComponent("daily-notes.json")) {
         s.dailyFolder = cleanFolder(dn["folder"])
         if let f = dn["format"] as? String, !f.trimmingCharacters(in: .whitespaces).isEmpty { s.dailyFormat = f }
         s.dailyTemplate = cleanFolder(dn["template"])
     }
-    if let cap = json(obs.appendingPathComponent("plugins/lifeworld-capture/data.json")) {
+    if let cap = try json(obs.appendingPathComponent("plugins/lifeworld-capture/data.json")) {
         if !cleanFolder(cap["dailyFolder"]).isEmpty { s.dailyFolder = cleanFolder(cap["dailyFolder"]) }
         if let f = cap["dailyFormat"] as? String, !f.isEmpty { s.dailyFormat = f }
         if !cleanFolder(cap["dailyTemplate"]).isEmpty { s.dailyTemplate = cleanFolder(cap["dailyTemplate"]) }
@@ -95,7 +99,7 @@ func readSettings(_ root: URL) -> VaultSettings {
         s.newestOnTop = (cap["newestOnTop"] as? Bool) ?? false
         if !cleanFolder(cap["inboxFolder"]).isEmpty { s.inboxFolder = cleanFolder(cap["inboxFolder"]) }
     }
-    let lw = json(obs.appendingPathComponent("plugins/lifeworld/data.json"))
+    let lw = try json(obs.appendingPathComponent("plugins/lifeworld/data.json"))
     let types = ((lw?["lifeworld"] as? [String: Any])?["bullets"] as? [String: Any])?["types"] as? [[String: Any]] ?? []
     func folder(_ name: String) -> String { cleanFolder(types.first { ($0["name"] as? String) == name }?["folder"]) }
     s.sourceFolder = folder("Source")
@@ -401,8 +405,8 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
         let url = dailyURL(s, d)
         var text = try read(url)
         if text == nil, !s.dailyTemplate.isEmpty {
-            let tpl = s.root.appendingPathComponent(s.dailyTemplate + ".md")
-            text = (try? read(tpl)).flatMap { $0 }.map { renderTemplate($0, d, title: formatDate(d, s.dailyFormat)) }
+            let tpl = s.root.appendingPathComponent(s.dailyTemplate.hasSuffix(".md") ? s.dailyTemplate : s.dailyTemplate + ".md")
+            text = try read(tpl).map { renderTemplate($0, d, title: formatDate(d, s.dailyFormat)) }
         }
         try write(insertUnderHeading(text ?? "", heading: s.heading, entry: dailyEntry(c, note: note, source: source, at: d), newestOnTop: s.newestOnTop), to: url, in: s.root)
         return url.path.replacingOccurrences(of: s.root.path + "/", with: "")

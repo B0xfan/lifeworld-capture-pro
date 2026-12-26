@@ -11,7 +11,7 @@ let hotKeyLabel = "⌃⌥⌘C"
     private var item: NSStatusItem!
     private let panel = PanelController()
     private var hotKey: EventHotKeyRef?
-    private var cameFrom: NSRunningApplication?
+    private var lastSaveFailed = false
 
     func applicationDidFinishLaunching(_ n: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -58,9 +58,9 @@ let hotKeyLabel = "⌃⌥⌘C"
     func startCapture(from app: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) {
         if panel.isOpen { panel.show(); return }
         let src = app.flatMap { $0.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : $0 }
-        cameFrom = src
         let m = panel.model
-        m.note = ""
+        // After a failed save your words and choice wait for the next try; otherwise each capture starts fresh on Today.
+        if !lastSaveFailed { m.note = ""; m.dest = .today }
         m.message = ""
         m.capture = Capture(kind: .none, app: src?.localizedName ?? "")
         // The selection first, while your app still has the keyboard.
@@ -78,18 +78,19 @@ let hotKeyLabel = "⌃⌥⌘C"
 
     private func save() {
         let m = panel.model
-        guard let root = findVault() else { m.message = VaultError.noVault.localizedDescription; return }
+        guard let root = findVault() else { lastSaveFailed = true; m.message = VaultError.noVault.localizedDescription; return }
         do {
             try saveCapture(m.capture, note: m.note, to: m.dest, in: readSettings(root))
+            lastSaveFailed = false
             panel.close()
         } catch {
+            lastSaveFailed = true
             m.message = "Not saved: \(error.localizedDescription)"
         }
     }
 
     @objc private func openToday() {
-        guard let root = findVault() else { return }
-        let s = readSettings(root)
+        guard let root = findVault(), let s = try? readSettings(root) else { return }
         let file = joinPath(s.dailyFolder, formatDate(Date(), s.dailyFormat))
         var c = URLComponents(string: "obsidian://open")!
         c.queryItems = [.init(name: "vault", value: s.name), .init(name: "file", value: file)]

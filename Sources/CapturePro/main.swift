@@ -20,7 +20,7 @@ MainActor.assumeIsolated {
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)
-    app.run()
+    withExtendedLifetime(delegate) { app.run() }
 }
 
 // MARK: self-test
@@ -119,7 +119,7 @@ func selfTest() -> Bool {
     try? fm.createDirectory(at: root.appendingPathComponent(".obsidian/plugins/lifeworld"), withIntermediateDirectories: true)
     eq(findVault(obsidianJSON: list)?.path ?? "", root.path, "vault: the one with LifeWorld, even when another is open")
 
-    let s = readSettings(root)
+    guard let s = try? readSettings(root) else { check(false, "settings: read"); print("\(passed) passed, \(failed) failed"); return false }
     eq(s.dailyFolder + "|" + s.dailyFormat + "|" + s.dailyTemplate, "Daily|MM-DD-YYYY|Templates/Day", "settings: daily notes")
     eq(s.sourcesDir + "|" + s.videosDir + "|" + s.inboxFolder + "|" + s.peopleDir, "01 Inbox/Sources|Media/Videos|01 Inbox|People", "settings: folders")
     eq(s.startLines("Source").joined(separator: ","), "type: source", "settings: a type with no properties gets type")
@@ -170,6 +170,16 @@ func selfTest() -> Bool {
         try? Data([0xff, 0xfe, 0x00, 0xd8]).write(to: bad)
         do { try saveCapture(Capture(), note: "x", to: .today, in: s, at: d.addingTimeInterval(86400)); check(false, "save: unreadable note refused") }
         catch { check((try? Data(contentsOf: bad)) == Data([0xff, 0xfe, 0x00, 0xd8]), "save: unreadable note left as it was") }
+        // A damaged settings file stops the save instead of quietly using defaults.
+        put(".obsidian/plugins/lifeworld-capture/data.json", #"{"inboxFolder":"#)
+        do { _ = try readSettings(root); check(false, "settings: a damaged file is refused") }
+        catch { check(error.localizedDescription.contains("lifeworld-capture/data.json"), "settings: a damaged file is refused") }
+        fm.createFile(atPath: root.appendingPathComponent(".obsidian/plugins/lifeworld-capture/data.json").path, contents: Data())
+        check((try? readSettings(root)) == nil, "settings: an empty file is refused too")
+        // A template typed with ".md" is still found.
+        var tplMd = s; tplMd.dailyTemplate = "Templates/Day.md"
+        try saveCapture(Capture(), note: "x", to: .today, in: tplMd, at: d.addingTimeInterval(2 * 86400))
+        check(get("Daily/12-28-2026.md").hasPrefix("---\ndate: 2026-12-28\n"), "save: a template named with .md is used")
     } catch {
         check(false, "save threw: \(error)")
     }
