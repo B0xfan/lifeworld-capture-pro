@@ -42,6 +42,10 @@ return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):''].j
     static func askAccessibility() {
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
     }
+    // Opens System Settings on the Accessibility list, where Capture Pro waits with its switch. macOS lets only you flip it.
+    static func openAccessibilitySettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
 
     private static func ax(_ el: AXUIElement, _ attr: String) -> CFTypeRef? {
         var v: CFTypeRef?

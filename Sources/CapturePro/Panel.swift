@@ -9,8 +9,10 @@ import SwiftUI
     var dest: Destination = .today
     var message = ""          // an error to show; the window stays open so nothing typed is lost
     var reading = false       // the page or song is still being read
+    var needsAccess = false   // Accessibility is off, so your selection can't come in
     var onSave: () -> Void = {}
     var onClose: () -> Void = {}
+    var onOpenAccess: () -> Void = {}
 
     var canSave: Bool {
         !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -52,6 +54,18 @@ struct CaptureView: View {
             .background(Color.white.opacity(0.04), in: .rect(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.14)))
             .padding([.horizontal, .top], 14)
+
+            if model.needsAccess {
+                HStack(spacing: 10) {
+                    Text("Turn on Accessibility for LifeWorld Capture Pro to bring your selection in.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Open Accessibility Settings") { model.onOpenAccess() }
+                        .buttonStyle(.link).fixedSize()
+                }
+                .font(.system(size: 12)).foregroundStyle(accent)
+                .padding(.horizontal, 16).padding(.top, 8)
+            }
 
             if !model.message.isEmpty {
                 Text(model.message).font(.system(size: 12)).foregroundStyle(accent)

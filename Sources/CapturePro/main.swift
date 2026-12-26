@@ -1,7 +1,8 @@
 // Entry. No argument = the menu bar app. Checks:
 //   --selftest          the vault logic on a scratch vault in a temporary folder (never the real vault)
-//   --render <folder>   draws the capture window for each kind of source to PNG files, off screen
+//   --render <folder>   draws the capture window for each kind of source, and the settings window, to PNG files, off screen
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 let args = CommandLine.arguments
@@ -80,6 +81,17 @@ func selfTest() -> Bool {
     check(dayOnly("Dec 12") == nil, "page date: not a date")
     eq(clock(167), "2:47", "clock")
     eq(clock(3725), "1:02:05", "clock: hours")
+
+    // Shortcuts
+    eq(Shortcut.standard.label, "⌃⌥⇧⌘L", "shortcut: Hyper-L label")
+    eq(Shortcut(code: UInt32(kVK_ANSI_K), mods: UInt32(cmdKey | shiftKey), chars: "k")?.label ?? "<refused>", "⇧⌘K", "shortcut: letter with Shift and Command")
+    check(Shortcut(code: UInt32(kVK_ANSI_K), mods: UInt32(shiftKey), chars: "k") == nil, "shortcut: Shift alone is refused")
+    check(Shortcut(code: UInt32(kVK_ANSI_K), mods: 0, chars: "k") == nil, "shortcut: a plain key is refused")
+    eq(Shortcut(code: UInt32(kVK_F5), mods: UInt32(controlKey), chars: "\u{F708}")?.label ?? "<refused>", "⌃F5", "shortcut: function key")
+    eq(Shortcut(code: UInt32(kVK_Space), mods: UInt32(optionKey), chars: " ")?.label ?? "<refused>", "⌥Space", "shortcut: Space")
+    eq(Shortcut(code: UInt32(kVK_ANSI_1), mods: UInt32(cmdKey), chars: "1")?.label ?? "<refused>", "⌘1", "shortcut: number")
+    check(Shortcut(code: UInt32(kVK_Escape), mods: UInt32(cmdKey), chars: "\u{1B}") == nil, "shortcut: Esc is refused")
+    check(Shortcut(code: 0x7F, mods: UInt32(cmdKey), chars: "\u{F739}") == nil, "shortcut: an unnamed special key is refused")
 
     // Daily lines
     let page = Capture(kind: .page, app: "Safari", title: "Notes that last", link: "https://slowreads.example/notes", site: "Slow Reads", author: "Maya Chen", published: "2026-12-12", selection: "The best tool\nasks for nothing.")
@@ -204,20 +216,43 @@ func selfTest() -> Bool {
         let m = CaptureModel()
         m.capture = c
         m.note = note
-        // A real window off screen: the note box is an AppKit view, which ImageRenderer can't draw.
-        _ = NSApplication.shared
         for (look, appearance) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
-            let host = NSHostingView(rootView: CaptureView(model: m).padding(30).background(Color(red: 0.42, green: 0.56, blue: 0.66)))
-            host.frame.size = host.fittingSize
-            let w = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            w.appearance = NSAppearance(named: appearance)
-            w.contentView = host
-            host.layoutSubtreeIfNeeded()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
-            host.cacheDisplay(in: host.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("capture-\(name)-\(look).png"))
-            print("capture-\(name)-\(look).png")
+            snap(CaptureView(model: m).padding(30).background(Color(red: 0.42, green: 0.56, blue: 0.66)), "capture-\(name)-\(look)", appearance, to: folder)
         }
     }
+    let ask = CaptureModel()
+    ask.needsAccess = true
+    snap(CaptureView(model: ask).padding(30).background(Color(red: 0.42, green: 0.56, blue: 0.66)), "capture-needs-access-dark", .darkAqua, to: folder)
+
+    // The settings window: as it opens, while recording, keys taken, and with Accessibility off.
+    let states: [(String, (SettingsModel) -> Void)] = [
+        ("normal", { _ in }),
+        ("recording", { $0.recording = true }),
+        ("taken", { $0.problem = "macOS already uses ⌘Space. Your shortcut is still ⌃⌥⇧⌘L." }),
+        ("no-access", { $0.hasAccess = false; $0.atLogin = false }),
+    ]
+    for (name, set) in states {
+        let m = SettingsModel()
+        m.vault = "Pottery Studio"; m.atLogin = true; m.hasAccess = true
+        set(m)
+        for (look, appearance) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
+            snap(SettingsView(model: m), "settings-\(name)-\(look)", appearance, to: folder)
+        }
+    }
+}
+
+// A real window off screen: the note box is an AppKit view, which ImageRenderer can't draw.
+@MainActor func snap(_ view: some View, _ name: String, _ appearance: NSAppearance.Name, to folder: URL) {
+    _ = NSApplication.shared
+    let host = NSHostingView(rootView: view)
+    host.frame.size = host.fittingSize
+    let w = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    w.appearance = NSAppearance(named: appearance)
+    w.contentView = host
+    host.layoutSubtreeIfNeeded()
+    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+    host.cacheDisplay(in: host.bounds, to: rep)
+    try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(name).png"))
+    print("\(name).png")
 }

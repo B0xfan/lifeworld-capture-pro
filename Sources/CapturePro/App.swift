@@ -2,14 +2,12 @@
 import AppKit
 import Carbon.HIToolbox
 
-// The shortcut: Hyper-L (Control-Option-Shift-Command-L), which no app uses. Picking your own comes with the settings screen.
-let hotKeyCode = UInt32(kVK_ANSI_L)
-let hotKeyMods = UInt32(controlKey | optionKey | shiftKey | cmdKey)
-let hotKeyLabel = "⌃⌥⇧⌘L"
-
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem!
     private let panel = PanelController()
+    private let settings = SettingsController()
+    private var captureItem: NSMenuItem!
+    private var shortcut = Shortcut.saved
     private var hotKey: EventHotKeyRef?
     private var lastSaveFailed = false
 
@@ -17,17 +15,19 @@ let hotKeyLabel = "⌃⌥⇧⌘L"
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "LifeWorld Capture Pro")
         let menu = NSMenu()
-        menu.addItem(withTitle: "Capture  \(hotKeyLabel)", action: #selector(captureFromMenu), keyEquivalent: "").target = self
+        captureItem = menu.addItem(withTitle: "Capture  \(shortcut.label)", action: #selector(captureFromMenu), keyEquivalent: "")
+        captureItem.target = self
         menu.addItem(withTitle: "Open Today's Note", action: #selector(openToday), keyEquivalent: "").target = self
         menu.addItem(.separator())
         let vault = NSMenuItem(title: findVault().map { "Vault: \($0.lastPathComponent)" } ?? "No vault with LifeWorld found", action: nil, keyEquivalent: "")
         vault.isEnabled = false
         menu.addItem(vault)
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Quit LifeWorld Capture Pro", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         // ⌘X ⌘C ⌘V ⌘A ⌘Z in the note box go through an Edit menu; a menu bar app has none unless it makes one.
         let edit = NSMenu(title: "Edit")
-        for (t, a, k) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
+        for (t, a, k) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a"), ("Close", "performClose:", "w")] {
             edit.addItem(withTitle: t, action: Selector(a), keyEquivalent: k)
         }
         let bar = NSMenu(), slot = NSMenuItem()
@@ -37,19 +37,50 @@ let hotKeyLabel = "⌃⌥⇧⌘L"
 
         panel.model.onSave = { [weak self] in self?.save() }
         panel.model.onClose = { [weak self] in self?.panel.close() }
-        registerHotKey()
+        panel.model.onOpenAccess = { [weak self] in self?.openAccess() }
+        settings.model.shortcut = shortcut
+        settings.model.setShortcut = { [weak self] in self?.setShortcut($0) }
+        settings.model.pause = { [weak self] in self?.unregister() }
+        settings.model.resume = { [weak self] in self?.resumeShortcut() }
+        installHotKeyHandler()
+        if !register(shortcut) { NSLog("CapturePro: the shortcut %@ is taken", shortcut.label) }
         Context.askAccessibility()
     }
 
-    private func registerHotKey() {
+    private func installHotKeyHandler() {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
             DispatchQueue.main.async { (NSApp.delegate as? AppDelegate)?.startCapture() }
             return noErr
         }, 1, &spec, nil, nil)
+    }
+
+    private func register(_ s: Shortcut) -> Bool {
+        unregister()
         let id = EventHotKeyID(signature: OSType(0x4C574350), id: 1)  // "LWCP"
-        let r = RegisterEventHotKey(hotKeyCode, hotKeyMods, id, GetApplicationEventTarget(), 0, &hotKey)
-        if r != noErr { NSLog("CapturePro: the shortcut %@ is taken (%d)", hotKeyLabel, r) }
+        return RegisterEventHotKey(s.code, s.mods, id, GetApplicationEventTarget(), 0, &hotKey) == noErr
+    }
+    private func unregister() {
+        if let h = hotKey { UnregisterEventHotKey(h); hotKey = nil }
+    }
+    private func resumeShortcut() { if hotKey == nil { _ = register(shortcut) } }
+
+    // New keys from the settings window: nil when they work now, else why not (the old keys keep working).
+    private func setShortcut(_ new: Shortcut) -> String? {
+        if new != shortcut && macOSUses(new) { resumeShortcut(); return "macOS already uses \(new.label)." }
+        guard register(new) else { _ = register(shortcut); return "Another app already uses \(new.label)." }
+        shortcut = new
+        new.save()
+        captureItem.title = "Capture  \(new.label)"
+        return nil
+    }
+
+    @objc private func openSettings() { settings.show() }
+
+    // Your words stay in the window; an empty one gets out of the way of System Settings.
+    private func openAccess() {
+        Context.openAccessibilitySettings()
+        if !panel.model.canSave { panel.close() }
     }
 
     // A menu bar menu doesn't make Capture Pro the front app, so the app you were in is still the one read.
@@ -65,7 +96,7 @@ let hotKeyLabel = "⌃⌥⇧⌘L"
         m.capture = Capture(kind: .none, app: src?.localizedName ?? "")
         // The selection first, while your app still has the keyboard.
         if let src { m.capture.selection = Context.selection(of: src) }
-        if !Context.trusted { m.message = "Turn on LifeWorld Capture Pro in System Settings › Privacy & Security › Accessibility to bring your selection in." }
+        m.needsAccess = !Context.trusted
         m.reading = src != nil
         panel.show()
         guard let src else { return }
