@@ -2,11 +2,10 @@
 import AppKit
 import Carbon.HIToolbox
 
-// The shortcut: Command-L, as Lazy uses. It takes ⌘L from every app, a browser's address bar included.
-// Picking your own comes with the settings screen.
+// The shortcut: Hyper-L (Control-Option-Shift-Command-L), which no app uses. Picking your own comes with the settings screen.
 let hotKeyCode = UInt32(kVK_ANSI_L)
-let hotKeyMods = UInt32(cmdKey)
-let hotKeyLabel = "⌘L"
+let hotKeyMods = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+let hotKeyLabel = "⌃⌥⇧⌘L"
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem!
