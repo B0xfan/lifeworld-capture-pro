@@ -2,10 +2,11 @@
 import AppKit
 import Carbon.HIToolbox
 
-// The shortcut: Control-Option-Command-C ("C" for capture). Picking your own comes with the settings screen.
-let hotKeyCode = UInt32(kVK_ANSI_C)
-let hotKeyMods = UInt32(controlKey | optionKey | cmdKey)
-let hotKeyLabel = "⌃⌥⌘C"
+// The shortcut: Command-L, as Lazy uses. It takes ⌘L from every app, a browser's address bar included.
+// Picking your own comes with the settings screen.
+let hotKeyCode = UInt32(kVK_ANSI_L)
+let hotKeyMods = UInt32(cmdKey)
+let hotKeyLabel = "⌘L"
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem!
