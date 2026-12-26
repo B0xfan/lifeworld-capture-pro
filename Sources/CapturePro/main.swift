@@ -138,7 +138,7 @@ func selfTest() -> Bool {
 
     guard let s = try? readSettings(root) else { check(false, "settings: read"); print("\(passed) passed, \(failed) failed"); return false }
     eq(s.dailyFolder + "|" + s.dailyFormat + "|" + s.dailyTemplate, "Daily|MM-DD-YYYY|Templates/Day", "settings: daily notes")
-    eq(s.sourcesDir + "|" + s.videosDir + "|" + s.inboxFolder + "|" + s.peopleDir, "01 Inbox/Sources|Media/Videos|01 Inbox|People", "settings: folders")
+    eq(s.sourcesDir + "|" + s.videosDir + "|" + s.inboxFolder + "|" + s.peopleDir, "01 Inbox/Sources|01 Inbox/Videos|01 Inbox|People", "settings: folders (videos wait in the inbox, whatever the Video type's folder)")
     eq(s.startLines("Source").joined(separator: ","), "type: source", "settings: a type with no properties gets type")
 
     do {
@@ -160,7 +160,8 @@ func selfTest() -> Bool {
         try saveCapture(other, note: "", to: .today, in: s, at: d)
         check(get("Daily/12-26-2026.md").contains("[[Notes that last (Slow Reads)]]"), "save: same title, other page gets its own Source note")
         try saveCapture(video, note: "Brace", to: .today, in: s, at: d)
-        check(get("Media/Videos/How potters center clay.md").hasPrefix("---\ntype: video\n"), "save: YouTube gets a Video note in the Video folder")
+        check(get("01 Inbox/Videos/How potters center clay.md").hasPrefix("---\ntype: video\n"), "save: YouTube gets a Video note in the inbox, with the Video type's properties")
+        check(get("Daily/12-26-2026.md").contains("[[How potters center clay]] at [4:12]"), "save: the daily note links the Video note")
         let path = try saveCapture(page, note: "Read this later\nmore words", to: .inbox, in: s, at: d)
         eq(path, "01 Inbox/Read this later.md", "save: inbox note named from the first line")
         eq(get(path), "---\ntype: capture\ncreated: 2026-12-26T10:42\nsource: \"[[Notes that last]]\"\n---\n\nRead this later\nmore words\n\n> The best tool\n> asks for nothing.\n\nFrom [[Notes that last]]\n", "save: inbox note")

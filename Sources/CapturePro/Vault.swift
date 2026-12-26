@@ -26,12 +26,12 @@ struct VaultSettings {
     var newestOnTop = false
     var inboxFolder = "Inbox"
     var sourceFolder = ""       // LifeWorld's Source type folder; "" = Inbox/Sources
-    var videoFolder = ""        // LifeWorld's Video type folder; "" = the Source folder
     var personFolder = ""       // LifeWorld's Person type folder; "" = Inbox/People
     var props: [String: [(String, String)]] = [:]  // each type's starting properties, as LifeWorld gives a new note
 
     var sourcesDir: String { sourceFolder.isEmpty ? joinPath(inboxFolder, "Sources") : sourceFolder }
-    var videosDir: String { videoFolder.isEmpty ? sourcesDir : videoFolder }
+    // Always the inbox, not the Video type's folder (often a movie library): you file each video yourself.
+    var videosDir: String { joinPath(inboxFolder, "Videos") }
     var peopleDir: String { personFolder.isEmpty ? joinPath(inboxFolder, "People") : personFolder }
     // The frontmatter lines a new note of this type starts with ("type: person" when LifeWorld gives none).
     func startLines(_ type: String) -> [String] {
@@ -103,7 +103,6 @@ func readSettings(_ root: URL) throws -> VaultSettings {
     let types = ((lw?["lifeworld"] as? [String: Any])?["bullets"] as? [String: Any])?["types"] as? [[String: Any]] ?? []
     func folder(_ name: String) -> String { cleanFolder(types.first { ($0["name"] as? String) == name }?["folder"]) }
     s.sourceFolder = folder("Source")
-    s.videoFolder = folder("Video")
     s.personFolder = folder("Person")
     for t in types {
         guard let name = t["name"] as? String, let p = t["props"] as? [String: Any] else { continue }
