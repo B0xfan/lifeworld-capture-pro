@@ -1,0 +1,165 @@
+// Reading the app you were in when you pressed the shortcut: your selection, then the page, message or song.
+// Needs Accessibility (selection, window title) and, per app, macOS's "control this app" permission.
+import AppKit
+import ApplicationServices
+
+enum Browser {
+    static let safari = "com.apple.Safari"
+    // Chrome's scripting words: Chrome, Edge, Brave, Arc, Dia.
+    static let chromeLike: [String: String] = [
+        "com.google.Chrome": "Chrome", "com.microsoft.edgemac": "Edge", "com.brave.Browser": "Brave",
+        "company.thebrowser.Browser": "Arc", "company.thebrowser.dia": "Dia",
+    ]
+}
+
+// Runs AppleScript; nil on any error (the app refused, the permission was declined, nothing open).
+@MainActor func runScript(_ source: String) -> String? {
+    var err: NSDictionary?
+    let out = NSAppleScript(source: source)?.executeAndReturnError(&err)
+    if let err { NSLog("CapturePro script: %@", err) }
+    return err == nil ? out?.stringValue : nil
+}
+private func asLiteral(_ s: String) -> String {
+    "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+}
+
+// The page's author, date, site name and video position, read by a page script. Safari and Chrome only run
+// it with their "Allow JavaScript from Apple Events" switch on; without it (and always in Dia) this is nil.
+private let pageScript = """
+(function(){function m(s){var e=document.querySelector(s);return e?(e.getAttribute('content')||e.textContent||'').trim():''}
+var a=m('meta[name="author"]')||m('meta[property="article:author"]')||m('[itemprop="author"] [itemprop="name"]')||m('a[rel="author"]');
+if(location.hostname.indexOf('youtube.')>=0){var o=document.querySelector('#owner #channel-name a, ytd-channel-name a');if(o)a=o.textContent.trim()}
+var t=document.querySelector('time[datetime]');
+var d=m('meta[property="article:published_time"]')||m('meta[itemprop="datePublished"]')||m('meta[name="date"]')||(t?t.getAttribute('datetime'):'');
+var v=document.querySelector('video');
+return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):''].join('\\t')})()
+"""
+
+@MainActor enum Context {
+    static var trusted: Bool { AXIsProcessTrusted() }
+    // Asks for Accessibility once (macOS shows its own box); later calls only check.
+    static func askAccessibility() {
+        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+    }
+
+    private static func ax(_ el: AXUIElement, _ attr: String) -> CFTypeRef? {
+        var v: CFTypeRef?
+        return AXUIElementCopyAttributeValue(el, attr as CFString, &v) == .success ? v : nil
+    }
+
+    // The selected text: asked of the app directly, else copied with ⌘C and your clipboard put back.
+    static func selection(of app: NSRunningApplication) -> String {
+        guard trusted else { return "" }
+        let el = AXUIElementCreateApplication(app.processIdentifier)
+        if let f = ax(el, kAXFocusedUIElementAttribute), CFGetTypeID(f) == AXUIElementGetTypeID(),
+           let s = ax(f as! AXUIElement, kAXSelectedTextAttribute) as? String, !s.isEmpty { return s }
+        return copyWithCommandC(to: app)
+    }
+
+    private static func copyWithCommandC(to app: NSRunningApplication) -> String {
+        let pb = NSPasteboard.general
+        // Every item and type, so pictures, files and rich text come back exactly as they were.
+        let saved: [[(NSPasteboard.PasteboardType, Data)]] = (pb.pasteboardItems ?? []).map { item in
+            item.types.compactMap { t in item.data(forType: t).map { (t, $0) } }
+        }
+        let before = pb.changeCount
+        let src = CGEventSource(stateID: .combinedSessionState)
+        let keyC: CGKeyCode = 8
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: src, virtualKey: keyC, keyDown: down)
+            e?.flags = .maskCommand
+            e?.postToPid(app.processIdentifier)
+        }
+        let deadline = Date().addingTimeInterval(0.35)
+        while pb.changeCount == before && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        guard pb.changeCount != before else { return "" }
+        let text = pb.string(forType: .string) ?? ""
+        pb.clearContents()
+        if !saved.isEmpty {
+            pb.writeObjects(saved.map { pairs in
+                let item = NSPasteboardItem()
+                for (t, d) in pairs { item.setData(d, forType: t) }
+                return item
+            })
+        }
+        return text
+    }
+
+    static func windowTitle(of app: NSRunningApplication) -> String {
+        guard trusted else { return "" }
+        let el = AXUIElementCreateApplication(app.processIdentifier)
+        guard let w = ax(el, kAXFocusedWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() else { return "" }
+        return (ax(w as! AXUIElement, kAXTitleAttribute) as? String) ?? ""
+    }
+
+    // Where the capture came from. Runs after the window is up, so a first-time permission box doesn't delay it.
+    static func read(_ app: NSRunningApplication, selection: String) -> Capture {
+        let bid = app.bundleIdentifier ?? ""
+        var c = Capture(kind: .other, app: app.localizedName ?? "", selection: selection)
+        if bid == Browser.safari || Browser.chromeLike[bid] != nil {
+            let isSafari = bid == Browser.safari
+            let tab = isSafari ? "current tab" : "active tab"
+            let titleWord = isSafari ? "name" : "title"
+            if let r = runScript("tell application id \(asLiteral(bid)) to tell front window to return (URL of \(tab)) & tab & (\(titleWord) of \(tab))") {
+                let p = r.components(separatedBy: "\t")
+                if let url = p.first, url.hasPrefix("http") {
+                    c.kind = .page
+                    c.link = url
+                    c.title = p.count > 1 ? p[1] : ""
+                    c.site = URL(string: url)?.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+                    let js = isSafari
+                        ? "tell application id \(asLiteral(bid)) to do JavaScript \(asLiteral(pageScript)) in current tab of front window"
+                        : "tell application id \(asLiteral(bid)) to execute active tab of front window javascript \(asLiteral(pageScript))"
+                    // Dia refuses page scripts without a special start-up switch: skip the try.
+                    let meta = bid == "company.thebrowser.dia" ? nil : runScript(js)?.components(separatedBy: "\t")
+                    if let m = meta, m.count == 4 {
+                        if !m[0].isEmpty, !m[0].hasPrefix("http") { c.author = m[0] }
+                        c.published = dayOnly(m[1])
+                        if !m[2].isEmpty { c.site = m[2] }
+                        c.seconds = Int(m[3])
+                    }
+                    if let yt = youtubeVideo(url) {
+                        c.kind = .video
+                        c.link = yt.link
+                        c.site = "YouTube"
+                        c.title = c.title.replacingOccurrences(of: "^\\(\\d+\\)\\s*", with: "", options: .regularExpression)
+                            .replacingOccurrences(of: " - YouTube$", with: "", options: .regularExpression)
+                    } else { c.seconds = nil }
+                }
+            }
+        } else if bid == "com.apple.mail" {
+            let s = """
+            tell application "Mail"
+              set s to selection
+              if s is {} then return ""
+              set m to item 1 of s
+              return (subject of m) & tab & (sender of m) & tab & (message id of m) & tab & ((date received of m) as «class isot» as string)
+            end tell
+            """
+            if let r = runScript(s)?.components(separatedBy: "\t"), r.count == 4 {
+                c.kind = .mail
+                c.title = r[0]
+                c.author = senderName(r[1])
+                c.link = "message://%3C" + (r[2].addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "<>"))) ?? r[2]) + "%3E"
+                c.published = dayOnly(r[3])
+            }
+        } else if bid == "com.spotify.client" {
+            let s = """
+            tell application "Spotify"
+              set t to current track
+              return (name of t) & tab & (artist of t) & tab & (album of t) & tab & (spotify url of t) & tab & ((player position as integer) as string)
+            end tell
+            """
+            if let r = runScript(s)?.components(separatedBy: "\t"), r.count == 5, !r[0].isEmpty {
+                c.kind = .song
+                c.title = r[0]
+                c.author = r[1]
+                c.site = r[2]  // the album
+                c.link = spotifyLink(r[3])
+                c.seconds = Int(r[4])
+            }
+        }
+        if c.kind == .other { c.title = windowTitle(of: app) }
+        return c
+    }
+}

@@ -1,0 +1,181 @@
+// Entry. No argument = the menu bar app. Checks:
+//   --selftest          the vault logic on a scratch vault in a temporary folder (never the real vault)
+//   --render <folder>   draws the capture window for each kind of source to PNG files, off screen
+import AppKit
+import SwiftUI
+
+let args = CommandLine.arguments
+
+if args.contains("--selftest") {
+    exit(selfTest() ? 0 : 1)
+}
+
+if let i = args.firstIndex(of: "--render"), i + 1 < args.count {
+    MainActor.assumeIsolated { render(to: URL(fileURLWithPath: args[i + 1])) }
+    exit(0)
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    app.run()
+}
+
+// MARK: self-test
+
+func selfTest() -> Bool {
+    var failed = 0, passed = 0
+    func check(_ ok: Bool, _ what: String) {
+        if ok { passed += 1 } else { failed += 1; print("FAIL: \(what)") }
+    }
+    func eq(_ a: String, _ b: String, _ what: String) {
+        check(a == b, what + (a == b ? "" : "\n  got:      \(a.debugDescription)\n  expected: \(b.debugDescription)"))
+    }
+    let d = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 10, minute: 42, second: 5))!
+
+    // Dates
+    eq(formatDate(d, "YYYY-MM-DD"), "2026-12-26", "date: plain")
+    eq(formatDate(d, "MM-DD-YYYY"), "12-26-2026", "date: month first")
+    eq(formatDate(d, "YYYY/MMMM/ddd D"), "2026/December/Sat 26", "date: names")
+    eq(formatDate(d, "[Week of] YYYY-MM-DD"), "Week of 2026-12-26", "date: [literal] text")
+    eq(formatDate(d, "HH:mm"), "10:42", "date: time")
+    eq(renderTemplate("---\ndate: {{date:YYYY-MM-DD}}\n---\n# {{title}} {{time}}", d, title: "12-26-2026"), "---\ndate: 2026-12-26\n---\n# 12-26-2026 10:42", "template")
+
+    // Quick notes heading (same results as LifeWorld Capture's insertUnderHeading)
+    eq(insertUnderHeading("", heading: "Quick notes", entry: "- a"), "## Quick notes\n\n- a\n", "heading: empty note")
+    eq(insertUnderHeading("---\ntype: x\n---\n\nBody\n", heading: "Quick notes", entry: "- a"), "---\ntype: x\n---\n\n## Quick notes\n\n- a\n\nBody\n", "heading: opens at the top, under the frontmatter")
+    eq(insertUnderHeading("## Quick notes\n\n- a\n\n## WhatsApp\n", heading: "Quick notes", entry: "- b"), "## Quick notes\n\n- a\n- b\n\n## WhatsApp\n", "heading: end of the list")
+    eq(insertUnderHeading("## Quick notes\n\n- a\n  > q\n\n## Next\n", heading: "Quick notes", entry: "- b\n  > r"), "## Quick notes\n\n- a\n  > q\n- b\n  > r\n\n## Next\n", "heading: after an entry with a quote")
+    eq(insertUnderHeading("## Quick notes\n\n\n\n## WhatsApp\n", heading: "Quick notes", entry: "- a"), "## Quick notes\n\n- a\n\n## WhatsApp\n", "heading: empty section (the daily template)")
+    eq(insertUnderHeading("## Quick notes\n- a\n- b\n", heading: "Quick notes", entry: "- c", newestOnTop: true), "## Quick notes\n- c\n- a\n- b\n", "heading: newest on top")
+    eq(insertUnderHeading("Text\n", heading: "Captures", entry: "- a"), "Text\n\n## Captures\n\n- a\n", "heading: another heading goes at the end")
+    eq(insertUnderHeading("  ## Quick notes\n", heading: "Quick notes", entry: "- a"), "## Quick notes\n\n- a\n\n  ## Quick notes\n", "heading: an indented one is not the heading")
+    eq(insertUnderHeading("---\na: 1\n---\n## Quick notes\r\n\r\n- a\r\n", heading: "Quick notes", entry: "- b"), "---\na: 1\n---\n## Quick notes\n\n- a\n- b\n", "heading: Windows line ends")
+
+    // Names, links, values
+    eq(noteName("A/B: C? [x] #y"), "A B C x y", "name: drops characters a file can't hold")
+    eq(noteName("...hidden."), "hidden", "name: no leading or trailing dots")
+    check(noteName(String(repeating: "word ", count: 40)).count <= 80, "name: capped at a word")
+    eq(yaml("Slow Reads"), "Slow Reads", "yaml: plain")
+    eq(yaml("Re: lease"), "\"Re: lease\"", "yaml: colon quoted")
+    eq(yaml("[[Maya]]"), "\"[[Maya]]\"", "yaml: link quoted")
+    eq(yaml("https://x.example/a?b=1#c"), "\"https://x.example/a?b=1#c\"", "yaml: link with # quoted")
+    eq(youtubeVideo("https://www.youtube.com/watch?v=abc123&t=30s&list=x")?.link ?? "", "https://www.youtube.com/watch?v=abc123", "youtube: watch page")
+    eq(youtubeVideo("https://youtu.be/abc123?t=4")?.id ?? "", "abc123", "youtube: short link")
+    check(youtubeVideo("https://www.youtube.com/@channel") == nil, "youtube: a channel page is a page")
+    eq(spotifyLink("spotify:track:4fbvXwMTXPWaFyaMWUm9CR"), "https://open.spotify.com/track/4fbvXwMTXPWaFyaMWUm9CR", "spotify link")
+    eq(senderName("Dana Ortiz <dana@example.com>"), "Dana Ortiz", "mail: sender name")
+    eq(senderName("\"Ortiz, Dana\" <dana@example.com>"), "Ortiz, Dana", "mail: quoted sender")
+    eq(senderName("<dana@example.com>"), "dana@example.com", "mail: address only")
+    eq(dayOnly("2026-12-12T09:00:00Z") ?? "", "2026-12-12", "page date")
+    check(dayOnly("Dec 12") == nil, "page date: not a date")
+    eq(clock(167), "2:47", "clock")
+    eq(clock(3725), "1:02:05", "clock: hours")
+
+    // Daily lines
+    let page = Capture(kind: .page, app: "Safari", title: "Notes that last", link: "https://slowreads.example/notes", site: "Slow Reads", author: "Maya Chen", published: "2026-12-12", selection: "The best tool\nasks for nothing.")
+    eq(dailyEntry(page, note: "Use this for\nthe intro #writing", source: "Notes that last", at: d),
+       "- 10:42  [[Notes that last]]: Use this for the intro #writing\n  > The best tool\n  > asks for nothing.", "line: page")
+    eq(dailyEntry(page, note: "", source: "Notes that last", at: d), "- 10:42  [[Notes that last]]\n  > The best tool\n  > asks for nothing.", "line: page, no note")
+    let video = Capture(kind: .video, app: "Dia", title: "How potters center clay", link: "https://www.youtube.com/watch?v=abc", site: "YouTube", seconds: 252)
+    eq(dailyEntry(video, note: "Try the elbow brace", source: "How potters center clay", at: d),
+       "- 10:42  [[How potters center clay]] at [4:12](https://www.youtube.com/watch?v=abc&t=252s): Try the elbow brace", "line: video at a second")
+    let mail = Capture(kind: .mail, app: "Mail", title: "Re: [Studio] lease", link: "message://%3Cid@x%3E", author: "Dana Ortiz")
+    eq(dailyEntry(mail, note: "Call Dana", source: nil, at: d), "- 10:42  [Re: (Studio) lease](message://%3Cid@x%3E) from Dana Ortiz: Call Dana", "line: mail")
+    let song = Capture(kind: .song, app: "Spotify", title: "Holocene", link: "https://open.spotify.com/track/1", site: "Bon Iver", author: "Bon Iver", seconds: 167)
+    eq(dailyEntry(song, note: "Playlist", source: nil, at: d), "- 10:42  [Holocene](https://open.spotify.com/track/1) by Bon Iver at 2:47: Playlist", "line: song")
+    eq(dailyEntry(Capture(kind: .other, app: "Numbers", title: "Pricing.numbers"), note: "Check", source: nil, at: d), "- 10:42  Pricing.numbers (Numbers): Check", "line: other app")
+    eq(dailyEntry(Capture(kind: .none), note: "Just a thought", source: nil, at: d), "- 10:42  Just a thought", "line: nothing to read")
+
+    // A scratch vault in a temporary folder
+    let fm = FileManager.default
+    let tmp = fm.temporaryDirectory.appendingPathComponent("capturepro-selftest-\(getpid())")
+    defer { try? fm.removeItem(at: tmp) }
+    let root = tmp.appendingPathComponent("Vault")
+    func put(_ path: String, _ text: String) {
+        let u = root.appendingPathComponent(path)
+        try? fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? text.write(to: u, atomically: true, encoding: .utf8)
+    }
+    func get(_ path: String) -> String { (try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)) ?? "<missing>" }
+    put(".obsidian/daily-notes.json", #"{"folder":"Daily/","format":"MM-DD-YYYY","template":"Templates/Day"}"#)
+    put(".obsidian/plugins/lifeworld/data.json", #"{"lifeworld":{"bullets":{"types":[{"name":"Source","folder":""},{"name":"Video","folder":"Media/Videos"}]}}}"#)
+    put(".obsidian/plugins/lifeworld-capture/data.json", #"{"inboxFolder":"01 Inbox","heading":"Quick notes","dailyFolder":""}"#)
+    put("Templates/Day.md", "---\ndate: {{date:YYYY-MM-DD}}\n---\n\n## Quick notes\n\n\n\n## WhatsApp\n")
+    let other = tmp.appendingPathComponent("Other")
+    try? fm.createDirectory(at: other, withIntermediateDirectories: true)
+    let list = tmp.appendingPathComponent("obsidian.json")
+    try? #"{"vaults":{"a":{"path":"\#(other.path)","ts":9,"open":true},"b":{"path":"\#(root.path)","ts":5}}}"#.write(to: list, atomically: true, encoding: .utf8)
+    try? fm.createDirectory(at: root.appendingPathComponent(".obsidian/plugins/lifeworld"), withIntermediateDirectories: true)
+    eq(findVault(obsidianJSON: list)?.path ?? "", root.path, "vault: the one with LifeWorld, even when another is open")
+
+    let s = readSettings(root)
+    eq(s.dailyFolder + "|" + s.dailyFormat + "|" + s.dailyTemplate, "Daily|MM-DD-YYYY|Templates/Day", "settings: daily notes")
+    eq(s.sourcesDir + "|" + s.videosDir + "|" + s.inboxFolder, "01 Inbox/Sources|Media/Videos|01 Inbox", "settings: folders")
+
+    do {
+        try saveCapture(page, note: "Use this", to: .today, in: s, at: d)
+        eq(get("Daily/12-26-2026.md"), "---\ndate: 2026-12-26\n---\n\n## Quick notes\n\n- 10:42  [[Notes that last]]: Use this\n  > The best tool\n  > asks for nothing.\n\n## WhatsApp\n", "save: new daily note from the template")
+        eq(get("01 Inbox/Sources/Notes that last.md"), "---\ntype: source\nlink: \"https://slowreads.example/notes\"\nauthor: Maya Chen\nsite: Slow Reads\npublished: 2026-12-12\ncaptured: 2026-12-26\n---\n", "save: Source note")
+        try saveCapture(page, note: "Again", to: .today, in: s, at: d.addingTimeInterval(60))
+        check(get("Daily/12-26-2026.md").contains("- 10:42  [[Notes that last]]: Use this\n  > The best tool\n  > asks for nothing.\n- 10:43  [[Notes that last]]: Again"), "save: second capture under the first")
+        check(!fm.fileExists(atPath: root.appendingPathComponent("01 Inbox/Sources/Notes that last (Slow Reads).md").path), "save: same page reuses its Source note")
+        var other = page; other.link = "https://elsewhere.example/notes"
+        try saveCapture(other, note: "", to: .today, in: s, at: d)
+        check(get("Daily/12-26-2026.md").contains("[[Notes that last (Slow Reads)]]"), "save: same title, other page gets its own Source note")
+        try saveCapture(video, note: "Brace", to: .today, in: s, at: d)
+        check(get("Media/Videos/How potters center clay.md").hasPrefix("---\ntype: video\n"), "save: YouTube gets a Video note in the Video folder")
+        let path = try saveCapture(page, note: "Read this later\nmore words", to: .inbox, in: s, at: d)
+        eq(path, "01 Inbox/Read this later.md", "save: inbox note named from the first line")
+        eq(get(path), "---\ntype: capture\ncreated: 2026-12-26T10:42\nsource: \"[[Notes that last]]\"\n---\n\nRead this later\nmore words\n\n> The best tool\n> asks for nothing.\n\nFrom [[Notes that last]]\n", "save: inbox note")
+        let path2 = try saveCapture(page, note: "Read this later", to: .inbox, in: s, at: d)
+        eq(path2, "01 Inbox/Read this later 2.md", "save: inbox never overwrites a note")
+        // A daily note that can't be read as text is never replaced.
+        let bad = dailyURL(s, d.addingTimeInterval(86400))
+        try? fm.createDirectory(at: bad.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data([0xff, 0xfe, 0x00, 0xd8]).write(to: bad)
+        do { try saveCapture(Capture(), note: "x", to: .today, in: s, at: d.addingTimeInterval(86400)); check(false, "save: unreadable note refused") }
+        catch { check((try? Data(contentsOf: bad)) == Data([0xff, 0xfe, 0x00, 0xd8]), "save: unreadable note left as it was") }
+    } catch {
+        check(false, "save threw: \(error)")
+    }
+
+    print("\(passed) passed, \(failed) failed")
+    return failed == 0
+}
+
+// MARK: off-screen pictures of the window
+
+@MainActor func render(to folder: URL) {
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let samples: [(String, Capture, String)] = [
+        ("page", Capture(kind: .page, app: "Safari", title: "Notes that last", link: "https://slowreads.example", site: "Slow Reads", author: "Maya Chen", published: "2026-12-12",
+                         selection: "The best capture tool asks for nothing up front: it keeps the words, remembers where they came from, and lets you sort later."), "Use this for the LifeWorld Capture manual intro #writing"),
+        ("video", Capture(kind: .video, app: "Dia", title: "How potters center clay", link: "https://www.youtube.com/watch?v=x", site: "YouTube", author: "Clay Lab", seconds: 252), "Try the elbow brace next session"),
+        ("mail", Capture(kind: .mail, app: "Mail", title: "Re: Studio lease renewal", link: "message://x", author: "Dana Ortiz"), "Call Dana friday 3pm about the lease"),
+        ("song", Capture(kind: .song, app: "Spotify", title: "Holocene", link: "https://open.spotify.com/track/x", site: "Bon Iver", author: "Bon Iver", seconds: 167), "Playlist for the studio open day"),
+        ("other", Capture(kind: .other, app: "Numbers", title: "Pricing.numbers", selection: "Shipping: 12.50"), ""),
+    ]
+    for (name, c, note) in samples {
+        let m = CaptureModel()
+        m.capture = c
+        m.note = note
+        // A real window off screen: the note box is an AppKit view, which ImageRenderer can't draw.
+        _ = NSApplication.shared
+        for (look, appearance) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
+            let host = NSHostingView(rootView: CaptureView(model: m).padding(30).background(Color(red: 0.42, green: 0.56, blue: 0.66)))
+            host.frame.size = host.fittingSize
+            let w = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            w.appearance = NSAppearance(named: appearance)
+            w.contentView = host
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("capture-\(name)-\(look).png"))
+            print("capture-\(name)-\(look).png")
+        }
+    }
+}

@@ -1,0 +1,30 @@
+# Manual trigger only, on purpose: start a run with scripts/cloud-build.sh. No push or schedule triggers.
+name: build
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build the app (Apple chips and Intel)
+        run: scripts/make-app.sh
+      - name: Self-test (vault logic on a scratch vault; reads no other app)
+        run: '"build/LifeWorld Capture Pro.app/Contents/MacOS/CapturePro" --selftest'
+      - name: Pictures of the capture window, drawn off screen
+        run: '"build/LifeWorld Capture Pro.app/Contents/MacOS/CapturePro" --render shots'
+      - name: Package the app
+        run: ditto -c -k --keepParent "build/LifeWorld Capture Pro.app" CapturePro.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: CapturePro
+          path: CapturePro.zip
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shots
+          path: shots
+          retention-days: 7

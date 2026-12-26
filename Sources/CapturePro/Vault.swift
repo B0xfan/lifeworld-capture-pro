@@ -1,0 +1,361 @@
+// Everything that touches the vault: finding it, reading LifeWorld's and Obsidian's settings, and writing
+// captures. Pure logic plus plain file reads and writes, so the self-test runs all of it on a scratch vault.
+import Foundation
+
+// Where a capture came from. Filled by Context.swift; the self-test builds them by hand.
+struct Capture {
+    enum Kind { case page, video, mail, song, other, none }
+    var kind: Kind = .none
+    var app = ""            // "Safari", "Numbers"
+    var title = ""          // page title, mail subject, song, window title
+    var link: String?       // page URL (no timestamp), message:// link, song link
+    var site: String?       // "Slow Reads" or the host
+    var author: String?     // page author, mail sender, song artist, video channel
+    var published: String?  // YYYY-MM-DD
+    var seconds: Int?       // video or song position
+    var selection = ""
+}
+
+struct VaultSettings {
+    var root: URL
+    var name: String { root.lastPathComponent }
+    var dailyFolder = ""
+    var dailyFormat = "YYYY-MM-DD"
+    var dailyTemplate = ""      // vault path without ".md", as Obsidian stores it
+    var heading = "Quick notes"
+    var newestOnTop = false
+    var inboxFolder = "Inbox"
+    var sourceFolder = ""       // LifeWorld's Source type folder; "" = Inbox/Sources
+    var videoFolder = ""        // LifeWorld's Video type folder; "" = the Source folder
+
+    var sourcesDir: String { sourceFolder.isEmpty ? joinPath(inboxFolder, "Sources") : sourceFolder }
+    var videosDir: String { videoFolder.isEmpty ? sourcesDir : videoFolder }
+}
+
+enum VaultError: LocalizedError {
+    case noVault, unreadable(String)
+    var errorDescription: String? {
+        switch self {
+        case .noVault: return "No Obsidian vault with LifeWorld was found."
+        case .unreadable(let p): return "Could not read \(p), so nothing was written to it."
+        }
+    }
+}
+
+// MARK: finding the vault and its settings
+
+private func json(_ url: URL) -> [String: Any]? {
+    guard let d = try? Data(contentsOf: url) else { return nil }
+    return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+}
+private func cleanFolder(_ v: Any?) -> String {
+    ((v as? String) ?? "").trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+}
+
+// The vault LifeWorld is installed in: the open one first, else the most recently used. `obsidianJSON` is
+// Obsidian's own list of vaults (the self-test passes a scratch one).
+func findVault(obsidianJSON: URL = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/obsidian/obsidian.json")) -> URL? {
+    guard let vaults = json(obsidianJSON)?["vaults"] as? [String: [String: Any]] else { return nil }
+    let fm = FileManager.default
+    let withLW = vaults.values.compactMap { v -> (URL, Bool, Double)? in
+        guard let p = v["path"] as? String else { return nil }
+        let u = URL(fileURLWithPath: p)
+        guard fm.fileExists(atPath: u.appendingPathComponent(".obsidian/plugins/lifeworld").path) else { return nil }
+        return (u, (v["open"] as? Bool) ?? false, (v["ts"] as? Double) ?? 0)
+    }
+    return withLW.sorted { ($0.1 ? 1 : 0, $0.2) > ($1.1 ? 1 : 0, $1.2) }.first?.0
+}
+
+// Daily notes from the free LifeWorld Capture plugin's own choices when it has them, else Obsidian's Daily
+// notes settings; folders from LifeWorld's Source and Video types. Read only: never writes any settings file.
+func readSettings(_ root: URL) -> VaultSettings {
+    var s = VaultSettings(root: root)
+    let obs = root.appendingPathComponent(".obsidian")
+    if let dn = json(obs.appendingPathComponent("daily-notes.json")) {
+        s.dailyFolder = cleanFolder(dn["folder"])
+        if let f = dn["format"] as? String, !f.trimmingCharacters(in: .whitespaces).isEmpty { s.dailyFormat = f }
+        s.dailyTemplate = cleanFolder(dn["template"])
+    }
+    if let cap = json(obs.appendingPathComponent("plugins/lifeworld-capture/data.json")) {
+        if !cleanFolder(cap["dailyFolder"]).isEmpty { s.dailyFolder = cleanFolder(cap["dailyFolder"]) }
+        if let f = cap["dailyFormat"] as? String, !f.isEmpty { s.dailyFormat = f }
+        if !cleanFolder(cap["dailyTemplate"]).isEmpty { s.dailyTemplate = cleanFolder(cap["dailyTemplate"]) }
+        if let h = cap["heading"] as? String { s.heading = headingName(h) }
+        s.newestOnTop = (cap["newestOnTop"] as? Bool) ?? false
+        if !cleanFolder(cap["inboxFolder"]).isEmpty { s.inboxFolder = cleanFolder(cap["inboxFolder"]) }
+    }
+    let lw = json(obs.appendingPathComponent("plugins/lifeworld/data.json"))
+    let types = ((lw?["lifeworld"] as? [String: Any])?["bullets"] as? [String: Any])?["types"] as? [[String: Any]] ?? []
+    func folder(_ name: String) -> String { cleanFolder(types.first { ($0["name"] as? String) == name }?["folder"]) }
+    s.sourceFolder = folder("Source")
+    s.videoFolder = folder("Video")
+    return s
+}
+
+// MARK: text helpers (ported from LifeWorld Capture's main.js, same output)
+
+func joinPath(_ folder: String, _ name: String) -> String {
+    let f = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    return f.isEmpty ? name : "\(f)/\(name)"
+}
+func headingName(_ h: String) -> String {
+    let n = h.replacingOccurrences(of: "^#+\\s*", with: "", options: .regularExpression)
+        .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+    return n.isEmpty ? "Quick notes" : n
+}
+
+// Moment-style date format: the tokens daily note formats use, and [literal] text.
+func formatDate(_ d: Date, _ fmt: String) -> String {
+    let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day, .hour, .minute, .second, .weekday], from: d)
+    let en = DateFormatter(); en.locale = Locale(identifier: "en_US_POSIX")
+    func p2(_ n: Int?) -> String { String(format: "%02d", n ?? 0) }
+    let tokens: [(String, () -> String)] = [
+        ("YYYY", { String(c.year!) }), ("YY", { String(String(c.year!).suffix(2)) }),
+        ("MMMM", { en.monthSymbols[c.month! - 1] }), ("MMM", { en.shortMonthSymbols[c.month! - 1] }),
+        ("MM", { p2(c.month) }), ("M", { String(c.month!) }),
+        ("dddd", { en.weekdaySymbols[c.weekday! - 1] }), ("ddd", { en.shortWeekdaySymbols[c.weekday! - 1] }),
+        ("DD", { p2(c.day) }), ("D", { String(c.day!) }),
+        ("HH", { p2(c.hour) }), ("mm", { p2(c.minute) }), ("ss", { p2(c.second) }),
+    ]
+    var out = "", i = fmt.startIndex
+    outer: while i < fmt.endIndex {
+        if fmt[i] == "[", let close = fmt[i...].firstIndex(of: "]") {
+            out += fmt[fmt.index(after: i)..<close]; i = fmt.index(after: close); continue
+        }
+        for (t, v) in tokens where fmt[i...].hasPrefix(t) { out += v(); i = fmt.index(i, offsetBy: t.count); continue outer }
+        out.append(fmt[i]); i = fmt.index(after: i)
+    }
+    return out
+}
+
+// LifeWorld Today's renderTemplate: {{date}}, {{date:fmt}}, {{time}}, {{time:fmt}}, {{title}}.
+func renderTemplate(_ tpl: String, _ d: Date, title: String) -> String {
+    var s = tpl
+    for key in ["date", "time"] {
+        let re = try! NSRegularExpression(pattern: "\\{\\{\\s*\(key)\\s*:\\s*([^}]+?)\\s*\\}\\}")
+        for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() {
+            let r = Range(m.range, in: s)!, f = String(s[Range(m.range(at: 1), in: s)!])
+            s.replaceSubrange(r, with: formatDate(d, f))
+        }
+    }
+    return s.replacingOccurrences(of: "\\{\\{\\s*date\\s*\\}\\}", with: formatDate(d, "YYYY-MM-DD"), options: .regularExpression)
+        .replacingOccurrences(of: "\\{\\{\\s*time\\s*\\}\\}", with: formatDate(d, "HH:mm"), options: .regularExpression)
+        .replacingOccurrences(of: "\\{\\{\\s*title\\s*\\}\\}", with: title, options: .regularExpression)
+}
+
+// Puts `entry` (one bullet, maybe with indented lines under it) at the end of the list under "## <heading>",
+// or opens the heading: "Quick notes" at the top of the body under the frontmatter, any other at the end.
+// Same rules as LifeWorld Capture's insertUnderHeading; never writes inside the frontmatter.
+func insertUnderHeading(_ text0: String, heading: String, entry: String, newestOnTop: Bool = false) -> String {
+    let name = headingName(heading), headingLine = "## \(name)"
+    let text = text0.replacingOccurrences(of: "\r\n", with: "\n")
+    var fmEnd = text.startIndex
+    if text.hasPrefix("---\n"), let close = text.range(of: "\n---", range: text.index(text.startIndex, offsetBy: 4)..<text.endIndex) {
+        fmEnd = text[close.upperBound...].firstIndex(of: "\n").map { text.index(after: $0) } ?? text.endIndex
+    }
+    let head = String(text[..<fmEnd]), body = String(text[fmEnd...])
+    var lines = body.components(separatedBy: "\n")
+    let isHeading = { (l: String) in l.hasPrefix(headingLine) && l.dropFirst(headingLine.count).allSatisfy { $0 == " " || $0 == "\t" } }
+    guard let h = lines.firstIndex(where: isHeading) else {
+        if name == "Quick notes" {
+            let rest = body.replacingOccurrences(of: "^(?:[ \\t]*\\n)+", with: "", options: .regularExpression)
+            let lead = head.isEmpty ? "" : "\n"
+            if rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "\(head)\(lead)\(headingLine)\n\n\(entry)\n" }
+            return "\(head)\(lead)\(headingLine)\n\n\(entry)\n\n\(rest.hasSuffix("\n") ? rest : rest + "\n")"
+        }
+        let trimmed = text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        return "\(trimmed)\(trimmed.isEmpty ? "" : "\n\n")\(headingLine)\n\n\(entry)\n"
+    }
+    var i = h + 1
+    while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces).isEmpty { i += 1 }
+    let first = i
+    var last = -1
+    while i < lines.count, lines[i].range(of: "^\\s*[-*+] ", options: .regularExpression) != nil
+            || (last != -1 && lines[i].range(of: "^\\s{2,}\\S", options: .regularExpression) != nil) { last = i; i += 1 }
+    if last == -1 {
+        var rest = Array(lines[(h + 1)...])
+        while let f = rest.first, f.trimmingCharacters(in: .whitespaces).isEmpty { rest.removeFirst() }
+        var out = Array(lines[...h]) + ["", entry]
+        if !rest.isEmpty { out += [""] + rest }
+        var s = out.joined(separator: "\n"); if !s.hasSuffix("\n") { s += "\n" }
+        return head + s
+    }
+    lines.insert(entry, at: newestOnTop ? first : last + 1)
+    return head + lines.joined(separator: "\n")
+}
+
+// A name a file and a [[link]] can hold: drops / \ : * ? " < > | # ^ [ ] and control characters.
+func noteName(_ s: String, max: Int = 80) -> String {
+    var t = s.replacingOccurrences(of: "[\\\\/:*?\"<>|#^\\[\\]\\x00-\\x1f]", with: " ", options: .regularExpression)
+        .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        .trimmingCharacters(in: .whitespaces)
+        .replacingOccurrences(of: "^\\.+", with: "", options: .regularExpression)
+        .replacingOccurrences(of: "[.\\s]+$", with: "", options: .regularExpression)
+    if t.count > max {
+        let cut = String(t.prefix(max))
+        if let sp = cut.lastIndex(of: " "), cut.distance(from: cut.startIndex, to: sp) > max / 2 { t = String(cut[..<sp]) } else { t = cut }
+    }
+    return t
+}
+// Text safe inside [markdown](link) brackets.
+func linkText(_ s: String) -> String { s.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")") }
+func clock(_ seconds: Int) -> String {
+    seconds >= 3600 ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60) : String(format: "%d:%02d", seconds / 60, seconds % 60)
+}
+// A YAML value: quoted when it could be read as something else.
+func yaml(_ s: String) -> String {
+    let plain = s.range(of: "^[A-Za-z0-9][^:#\\n\"'\\[\\]{},&*!|>%@`]*$", options: .regularExpression) != nil && !s.hasSuffix(" ")
+    return plain ? s : "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+}
+
+// MARK: links from what the apps give
+
+// YouTube watch page -> (video link without a time, video id). nil for any other page.
+func youtubeVideo(_ url: String) -> (link: String, id: String)? {
+    guard let u = URLComponents(string: url), let host = u.host?.lowercased() else { return nil }
+    var id: String?
+    if host == "youtu.be" { id = u.path.split(separator: "/").first.map(String.init) }
+    else if host.hasSuffix("youtube.com") {
+        if u.path == "/watch" { id = u.queryItems?.first { $0.name == "v" }?.value }
+        else if u.path.hasPrefix("/shorts/") || u.path.hasPrefix("/live/") { id = u.path.split(separator: "/").dropFirst().first.map(String.init) }
+    }
+    guard let v = id, !v.isEmpty else { return nil }
+    return ("https://www.youtube.com/watch?v=\(v)", v)
+}
+// spotify:track:ID -> https://open.spotify.com/track/ID (links that open in the browser or the app).
+func spotifyLink(_ uri: String) -> String {
+    let p = uri.split(separator: ":")
+    return p.count == 3 && p[0] == "spotify" ? "https://open.spotify.com/\(p[1])/\(p[2])" : uri
+}
+// "Dana Ortiz <dana@example.com>" -> "Dana Ortiz"; a bare address stays as it is.
+func senderName(_ s: String) -> String {
+    if let lt = s.firstIndex(of: "<") {
+        let n = s[..<lt].trimmingCharacters(in: CharacterSet(charactersIn: " \""))
+        if !n.isEmpty { return n }
+        return String(s[s.index(after: lt)...].prefix { $0 != ">" })
+    }
+    return s.trimmingCharacters(in: .whitespaces)
+}
+// Any page date ("2026-12-12T09:00:00Z", "2026-12-12") -> "2026-12-12"; nil when it isn't a date.
+func dayOnly(_ s: String?) -> String? {
+    guard let s, let r = s.range(of: "^\\d{4}-\\d{2}-\\d{2}", options: .regularExpression) else { return nil }
+    return String(s[r])
+}
+
+// MARK: what gets written
+
+// The bullet for the daily note, with the selection as a quote under it. `source` is the Source or Video
+// note's name for pages and videos.
+func dailyEntry(_ c: Capture, note: String, source: String?, at d: Date) -> String {
+    let words = note.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\s*\\n\\s*", with: " ", options: .regularExpression)
+    var lead: String
+    switch c.kind {
+    case .page: lead = source.map { "[[\($0)]]" } ?? linkOrTitle(c)
+    case .video:
+        lead = source.map { "[[\($0)]]" } ?? linkOrTitle(c)
+        if let s = c.seconds, let l = c.link { lead += " at [\(clock(s))](\(l)&t=\(s)s)" }
+    case .mail: lead = linkOrTitle(c) + (c.author.map { " from \($0)" } ?? "")
+    case .song:
+        lead = linkOrTitle(c) + (c.author.map { " by \($0)" } ?? "") + (c.seconds.map { " at \(clock($0))" } ?? "")
+    case .other: lead = c.title.isEmpty ? c.app : "\(c.title) (\(c.app))"
+    case .none: lead = ""
+    }
+    var line = "- \(formatDate(d, "HH:mm"))  " + [lead, words].filter { !$0.isEmpty }.joined(separator: lead.isEmpty ? "" : ": ")
+    let quote = c.selection.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !quote.isEmpty {
+        line += "\n" + quote.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces).isEmpty ? "  >" : "  > \($0)" }.joined(separator: "\n")
+    }
+    return line
+}
+private func linkOrTitle(_ c: Capture) -> String {
+    let t = linkText(c.title.isEmpty ? (c.link ?? c.app) : c.title)
+    return c.link.map { "[\(t)](\($0))" } ?? t
+}
+
+private func read(_ url: URL) throws -> String? {
+    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    guard let s = try? String(contentsOf: url, encoding: .utf8) else { throw VaultError.unreadable(url.lastPathComponent) }
+    return s
+}
+private func write(_ s: String, to url: URL) throws {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try s.write(to: url, atomically: true, encoding: .utf8)
+}
+private func frontmatterValue(_ text: String, _ key: String) -> String? {
+    guard text.hasPrefix("---\n"), let end = text.range(of: "\n---", range: text.index(text.startIndex, offsetBy: 4)..<text.endIndex) else { return nil }
+    for l in text[..<end.lowerBound].split(separator: "\n") where l.hasPrefix("\(key):") {
+        return l.dropFirst(key.count + 1).trimmingCharacters(in: CharacterSet(charactersIn: " \""))
+    }
+    return nil
+}
+
+// The page's or video's own note, made once: found by name when its link matches, else made with
+// LifeWorld's type property. A different page with the same title gets "Title (Site)", then a number.
+// Returns the note's name for the [[link]].
+func sourceNote(_ c: Capture, in s: VaultSettings, at d: Date) throws -> String? {
+    guard (c.kind == .page || c.kind == .video), let link = c.link else { return nil }
+    let dir = c.kind == .video ? s.videosDir : s.sourcesDir
+    let base = noteName(c.title.isEmpty ? (c.site ?? link) : c.title)
+    guard !base.isEmpty else { return nil }
+    var candidates = [base]
+    if let site = c.site.map({ noteName($0) }), !site.isEmpty, site != base { candidates.append("\(base) (\(site))") }
+    candidates += (2...20).map { "\(base) \($0)" }
+    for name in candidates {
+        let url = s.root.appendingPathComponent(joinPath(dir, name + ".md"))
+        guard let existing = try read(url) else {
+            var fm = ["---", "type: \(c.kind == .video ? "video" : "source")", "link: \(yaml(link))"]
+            if let a = c.author, !a.isEmpty { fm.append("author: \(yaml(a))") }
+            if let site = c.site, !site.isEmpty { fm.append("site: \(yaml(site))") }
+            if let p = c.published { fm.append("published: \(p)") }
+            fm.append("captured: \(formatDate(d, "YYYY-MM-DD"))")
+            fm.append("---")
+            try write(fm.joined(separator: "\n") + "\n", to: url)
+            return name
+        }
+        if frontmatterValue(existing, "link") == link { return name }
+    }
+    return nil
+}
+
+// Today's daily note, made from the daily note template when it doesn't exist yet.
+func dailyURL(_ s: VaultSettings, _ d: Date) -> URL {
+    s.root.appendingPathComponent(joinPath(s.dailyFolder, formatDate(d, s.dailyFormat) + ".md"))
+}
+
+enum Destination: String, CaseIterable, Identifiable { case today = "Today", inbox = "Inbox"; var id: Self { self } }
+
+// Writes one capture and returns the vault path of the note it went into.
+@discardableResult
+func saveCapture(_ c: Capture, note: String, to dest: Destination, in s: VaultSettings, at d: Date = Date()) throws -> String {
+    let source = try sourceNote(c, in: s, at: d)
+    switch dest {
+    case .today:
+        let url = dailyURL(s, d)
+        var text = try read(url)
+        if text == nil, !s.dailyTemplate.isEmpty {
+            let tpl = s.root.appendingPathComponent(s.dailyTemplate + ".md")
+            text = (try? read(tpl)).flatMap { $0 }.map { renderTemplate($0, d, title: formatDate(d, s.dailyFormat)) }
+        }
+        try write(insertUnderHeading(text ?? "", heading: s.heading, entry: dailyEntry(c, note: note, source: source, at: d), newestOnTop: s.newestOnTop), to: url)
+        return url.path.replacingOccurrences(of: s.root.path + "/", with: "")
+    case .inbox:
+        let firstLine = note.split(separator: "\n").first.map(String.init) ?? ""
+        let title = noteName(firstLine.isEmpty ? (c.title.isEmpty ? "Capture \(formatDate(d, "YYYY-MM-DD HH-mm"))" : c.title) : firstLine)
+        var name = title, n = 2
+        while FileManager.default.fileExists(atPath: s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md")).path) { name = "\(title) \(n)"; n += 1 }
+        var fm = ["---", "type: capture", "created: \(formatDate(d, "YYYY-MM-DD[T]HH:mm"))"]
+        if let source { fm.append("source: \(yaml("[[\(source)]]"))") } else if let l = c.link { fm.append("source_url: \(yaml(l))") }
+        fm.append("---")
+        let entry = dailyEntry(c, note: note, source: source, at: d)
+        // The bullet without its time; the note's own words stay whole (the daily line joins them into one).
+        let quote = entry.components(separatedBy: "\n").dropFirst().map { String($0.dropFirst(2)) }.joined(separator: "\n")
+        let from = dailyEntry(Capture(kind: c.kind, app: c.app, title: c.title, link: c.link, site: c.site, author: c.author, seconds: c.seconds), note: "", source: source, at: d)
+            .replacingOccurrences(of: "^- \\d\\d:\\d\\d  ", with: "", options: .regularExpression)
+        let body = [note.trimmingCharacters(in: .whitespacesAndNewlines), quote, from.isEmpty ? "" : "From \(from)"].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let url = s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md"))
+        try write(fm.joined(separator: "\n") + "\n\n" + body + "\n", to: url)
+        return joinPath(s.inboxFolder, name + ".md")
+    }
+}
