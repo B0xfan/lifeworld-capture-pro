@@ -130,6 +130,7 @@ func formatDate(_ d: Date, _ fmt: String) -> String {
         ("MMMM", { en.monthSymbols[c.month! - 1] }), ("MMM", { en.shortMonthSymbols[c.month! - 1] }),
         ("MM", { p2(c.month) }), ("M", { String(c.month!) }),
         ("dddd", { en.weekdaySymbols[c.weekday! - 1] }), ("ddd", { en.shortWeekdaySymbols[c.weekday! - 1] }),
+        ("Do", { let n = c.day!; return "\(n)" + ((11...13).contains(n) ? "th" : [1: "st", 2: "nd", 3: "rd"][n % 10] ?? "th") }),
         ("DD", { p2(c.day) }), ("D", { String(c.day!) }),
         ("HH", { p2(c.hour) }), ("mm", { p2(c.minute) }), ("ss", { p2(c.second) }),
     ]
@@ -166,7 +167,7 @@ func insertUnderHeading(_ text0: String, heading: String, entry: String, newestO
     let name = headingName(heading), headingLine = "## \(name)"
     let text = text0.replacingOccurrences(of: "\r\n", with: "\n")
     var fmEnd = text.startIndex
-    if text.hasPrefix("---\n"), let close = text.range(of: "\n---", range: text.index(text.startIndex, offsetBy: 4)..<text.endIndex) {
+    if text.hasPrefix("---\n"), let close = text.range(of: "\n---", range: text.index(text.startIndex, offsetBy: 3)..<text.endIndex) {
         fmEnd = text[close.upperBound...].firstIndex(of: "\n").map { text.index(after: $0) } ?? text.endIndex
     }
     let head = String(text[..<fmEnd]), body = String(text[fmEnd...])
@@ -289,7 +290,7 @@ func dailyEntry(_ c: Capture, note: String, source: String?, at d: Date) -> Stri
     var line = "- \(formatDate(d, "HH:mm"))  " + [lead, words].filter { !$0.isEmpty }.joined(separator: lead.isEmpty ? "" : ": ")
     let quote = c.selection.trimmingCharacters(in: .whitespacesAndNewlines)
     if !quote.isEmpty {
-        line += "\n" + quote.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        line += "\n" + quote.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces).isEmpty ? "  >" : "  > \($0)" }.joined(separator: "\n")
     }
     return line
@@ -310,8 +311,9 @@ private func write(_ s: String, to url: URL, in root: URL) throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try s.write(to: url, atomically: true, encoding: .utf8)
 }
-private func frontmatterValue(_ text: String, _ key: String) -> String? {
-    guard text.hasPrefix("---\n"), let end = text.range(of: "\n---", range: text.index(text.startIndex, offsetBy: 4)..<text.endIndex) else { return nil }
+private func frontmatterValue(_ text0: String, _ key: String) -> String? {
+    let text = text0.replacingOccurrences(of: "\r\n", with: "\n")
+    guard text.hasPrefix("---\n"), let end = text.range(of: "\n---", range: text.index(text.startIndex, offsetBy: 3)..<text.endIndex) else { return nil }
     for l in text[..<end.lowerBound].split(separator: "\n") where l.hasPrefix("\(key):") {
         return l.dropFirst(key.count + 1).trimmingCharacters(in: CharacterSet(charactersIn: " \""))
     }
@@ -360,7 +362,10 @@ func personNote(_ who: String, in s: VaultSettings) throws -> String? {
             if aliases(text).contains(where: { $0.lowercased() == want }) { return f.deletingPathExtension().lastPathComponent }
         }
     }
-    try write((["---"] + s.startLines("Person") + ["---"]).joined(separator: "\n") + "\n", to: dir.appendingPathComponent(name + ".md"), in: s.root)
+    let url = dir.appendingPathComponent(name + ".md")
+    // Missed by the search (a linked folder, say) but there: link to it, never write over it.
+    if FileManager.default.fileExists(atPath: url.path) { return name }
+    try write((["---"] + s.startLines("Person") + ["---"]).joined(separator: "\n") + "\n", to: url, in: s.root)
     return name
 }
 // A note's aliases: "aliases: [A, B]", "aliases: A, B" or a "- A" list under it (Obsidian's forms).
@@ -403,7 +408,8 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
         return url.path.replacingOccurrences(of: s.root.path + "/", with: "")
     case .inbox:
         let firstLine = note.split(separator: "\n").first.map(String.init) ?? ""
-        let title = noteName(firstLine.isEmpty ? (c.title.isEmpty ? "Capture \(formatDate(d, "YYYY-MM-DD HH-mm"))" : c.title) : firstLine)
+        // A first line with nothing a file name can hold ("???") falls back, so the note is never a hidden ".md".
+        let title = [firstLine, c.title].map { noteName($0) }.first { !$0.isEmpty } ?? "Capture \(formatDate(d, "YYYY-MM-DD HH-mm"))"
         var name = title, n = 2
         while FileManager.default.fileExists(atPath: s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md")).path) { name = "\(title) \(n)"; n += 1 }
         var fm = ["---", "type: capture", "created: \(formatDate(d, "YYYY-MM-DD[T]HH:mm"))"]

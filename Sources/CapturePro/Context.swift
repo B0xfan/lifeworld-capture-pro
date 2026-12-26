@@ -15,7 +15,8 @@ enum Browser {
 // Runs AppleScript; nil on any error (the app refused, the permission was declined, nothing open).
 @MainActor func runScript(_ source: String) -> String? {
     var err: NSDictionary?
-    let out = NSAppleScript(source: source)?.executeAndReturnError(&err)
+    // An app that hangs must not freeze the window for macOS's default two minutes.
+    let out = NSAppleScript(source: "with timeout of 5 seconds\n\(source)\nend timeout")?.executeAndReturnError(&err)
     if let err { NSLog("CapturePro script: %@", err) }
     return err == nil ? out?.stringValue : nil
 }
@@ -70,18 +71,26 @@ return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):''].j
             e?.flags = .maskCommand
             e?.postToPid(app.processIdentifier)
         }
+        func restore() {
+            pb.clearContents()
+            if !saved.isEmpty {
+                pb.writeObjects(saved.map { pairs in
+                    let item = NSPasteboardItem()
+                    for (t, d) in pairs { item.setData(d, forType: t) }
+                    return item
+                })
+            }
+        }
         let deadline = Date().addingTimeInterval(0.35)
         while pb.changeCount == before && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
-        guard pb.changeCount != before else { return "" }
-        let text = pb.string(forType: .string) ?? ""
-        pb.clearContents()
-        if !saved.isEmpty {
-            pb.writeObjects(saved.map { pairs in
-                let item = NSPasteboardItem()
-                for (t, d) in pairs { item.setData(d, forType: t) }
-                return item
-            })
+        guard pb.changeCount != before else {
+            // A slow app may still copy after we stopped waiting: put your clipboard back if it does.
+            // shortcut: something you copy yourself in those 2 seconds is reverted too; rare, upgrade if it bites.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if pb.changeCount == before + 1 { restore() } }
+            return ""
         }
+        let text = pb.string(forType: .string) ?? ""
+        restore()
         return text
     }
 
@@ -100,7 +109,7 @@ return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):''].j
             let isSafari = bid == Browser.safari
             let tab = isSafari ? "current tab" : "active tab"
             let titleWord = isSafari ? "name" : "title"
-            if let r = runScript("tell application id \(asLiteral(bid)) to tell front window to return (URL of \(tab)) & tab & (\(titleWord) of \(tab))") {
+            if let r = runScript("tell application id \(asLiteral(bid)) to tell front window to return (URL of \(tab)) & (character id 9) & (\(titleWord) of \(tab))") {
                 let p = r.components(separatedBy: "\t")
                 if let url = p.first, url.hasPrefix("http") {
                     c.kind = .page
@@ -133,7 +142,7 @@ return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):''].j
               set s to selection
               if s is {} then return ""
               set m to item 1 of s
-              return (subject of m) & tab & (sender of m) & tab & (message id of m) & tab & ((date received of m) as «class isot» as string)
+              return (subject of m) & (character id 9) & (sender of m) & (character id 9) & (message id of m) & (character id 9) & ((date received of m) as «class isot» as string)
             end tell
             """
             if let r = runScript(s)?.components(separatedBy: "\t"), r.count == 4 {
@@ -147,7 +156,7 @@ return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):''].j
             let s = """
             tell application "Spotify"
               set t to current track
-              return (name of t) & tab & (artist of t) & tab & (album of t) & tab & (spotify url of t) & tab & ((player position as integer) as string)
+              return (name of t) & (character id 9) & (artist of t) & (character id 9) & (album of t) & (character id 9) & (spotify url of t) & (character id 9) & ((player position as integer) as string)
             end tell
             """
             if let r = runScript(s)?.components(separatedBy: "\t"), r.count == 5, !r[0].isEmpty {

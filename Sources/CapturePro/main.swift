@@ -41,6 +41,9 @@ func selfTest() -> Bool {
     eq(formatDate(d, "YYYY/MMMM/ddd D"), "2026/December/Sat 26", "date: names")
     eq(formatDate(d, "[Week of] YYYY-MM-DD"), "Week of 2026-12-26", "date: [literal] text")
     eq(formatDate(d, "HH:mm"), "10:42", "date: time")
+    eq(formatDate(d, "MMMM Do, YYYY"), "December 26th, 2026", "date: Do")
+    let d1 = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 1, day: 22))!
+    eq(formatDate(d1, "Do"), "22nd", "date: Do 22nd")
     eq(renderTemplate("---\ndate: {{date:YYYY-MM-DD}}\n---\n# {{title}} {{time}}", d, title: "12-26-2026"), "---\ndate: 2026-12-26\n---\n# 12-26-2026 10:42", "template")
 
     // Quick notes heading (same results as LifeWorld Capture's insertUnderHeading)
@@ -51,6 +54,7 @@ func selfTest() -> Bool {
     eq(insertUnderHeading("## Quick notes\n\n\n\n## WhatsApp\n", heading: "Quick notes", entry: "- a"), "## Quick notes\n\n- a\n\n## WhatsApp\n", "heading: empty section (the daily template)")
     eq(insertUnderHeading("## Quick notes\n- a\n- b\n", heading: "Quick notes", entry: "- c", newestOnTop: true), "## Quick notes\n- c\n- a\n- b\n", "heading: newest on top")
     eq(insertUnderHeading("Text\n", heading: "Captures", entry: "- a"), "Text\n\n## Captures\n\n- a\n", "heading: another heading goes at the end")
+    eq(insertUnderHeading("---\n---\nBody\n", heading: "Quick notes", entry: "- a"), "---\n---\n\n## Quick notes\n\n- a\n\nBody\n", "heading: empty frontmatter stays on top")
     eq(insertUnderHeading("  ## Quick notes\n", heading: "Quick notes", entry: "- a"), "## Quick notes\n\n- a\n\n  ## Quick notes\n", "heading: an indented one is not the heading")
     eq(insertUnderHeading("---\na: 1\n---\n## Quick notes\r\n\r\n- a\r\n", heading: "Quick notes", entry: "- b"), "---\na: 1\n---\n## Quick notes\n\n- a\n- b\n", "heading: Windows line ends")
 
@@ -91,6 +95,7 @@ func selfTest() -> Bool {
     eq(dailyEntry(song, note: "Playlist", source: nil, at: d), "- 10:42  [Holocene](https://open.spotify.com/track/1) by Bon Iver at 2:47: Playlist", "line: song")
     eq(dailyEntry(Capture(kind: .other, app: "Numbers", title: "Pricing.numbers"), note: "Check", source: nil, at: d), "- 10:42  Pricing.numbers (Numbers): Check", "line: other app")
     eq(dailyEntry(Capture(kind: .none), note: "Just a thought", source: nil, at: d), "- 10:42  Just a thought", "line: nothing to read")
+    eq(dailyEntry(Capture(kind: .none, selection: "one\r## two"), note: "", source: nil, at: d), "- 10:42  \n  > one\n  > ## two", "line: old Mac line breaks stay in the quote")
 
     // A scratch vault in a temporary folder
     let fm = FileManager.default
@@ -144,6 +149,11 @@ func selfTest() -> Bool {
         eq(get(path), "---\ntype: capture\ncreated: 2026-12-26T10:42\nsource: \"[[Notes that last]]\"\n---\n\nRead this later\nmore words\n\n> The best tool\n> asks for nothing.\n\nFrom [[Notes that last]]\n", "save: inbox note")
         let path2 = try saveCapture(page, note: "Read this later", to: .inbox, in: s, at: d)
         eq(path2, "01 Inbox/Read this later 2.md", "save: inbox never overwrites a note")
+        eq(try saveCapture(Capture(), note: "???", to: .inbox, in: s, at: d), "01 Inbox/Capture 2026-12-26 10-42.md", "save: an inbox note is never a hidden file")
+        put("01 Inbox/Sources/Windows page.md", "---\r\ntype: source\r\nlink: \"https://win.example/a\"\r\n---\r\n")
+        var win = page; win.title = "Windows page"; win.link = "https://win.example/a"
+        try saveCapture(win, note: "", to: .today, in: s, at: d)
+        check(!fm.fileExists(atPath: root.appendingPathComponent("01 Inbox/Sources/Windows page (Slow Reads).md").path), "save: a Source note with Windows line ends is found")
         // A daily note that can't be read as text is never replaced.
         // Page details are one line each, so a title or author can't add lines to a note.
         var odd = page; odd.title = "Odd\n## Heading"; odd.author = "Eve\n---"; odd.link = "https://odd.example/x"

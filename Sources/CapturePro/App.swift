@@ -25,6 +25,15 @@ let hotKeyLabel = "⌃⌥⌘C"
         menu.addItem(vault)
         menu.addItem(withTitle: "Quit LifeWorld Capture Pro", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
+        // ⌘X ⌘C ⌘V ⌘A ⌘Z in the note box go through an Edit menu; a menu bar app has none unless it makes one.
+        let edit = NSMenu(title: "Edit")
+        for (t, a, k) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
+            edit.addItem(withTitle: t, action: Selector(a), keyEquivalent: k)
+        }
+        let bar = NSMenu(), slot = NSMenuItem()
+        slot.submenu = edit
+        bar.addItem(slot)
+        NSApp.mainMenu = bar
 
         panel.model.onSave = { [weak self] in self?.save() }
         panel.model.onClose = { [weak self] in self?.panel.close() }
