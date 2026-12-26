@@ -101,7 +101,7 @@ func selfTest() -> Bool {
     }
     func get(_ path: String) -> String { (try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)) ?? "<missing>" }
     put(".obsidian/daily-notes.json", #"{"folder":"Daily/","format":"MM-DD-YYYY","template":"Templates/Day"}"#)
-    put(".obsidian/plugins/lifeworld/data.json", #"{"lifeworld":{"bullets":{"types":[{"name":"Source","folder":""},{"name":"Video","folder":"Media/Videos"}]}}}"#)
+    put(".obsidian/plugins/lifeworld/data.json", #"{"lifeworld":{"bullets":{"types":[{"name":"Source","folder":""},{"name":"Video","folder":"Media/Videos","props":{"type":"video"}},{"name":"Person","folder":"People","props":{"type":"person","kind":"contact"}}]}}}"#)
     put(".obsidian/plugins/lifeworld-capture/data.json", #"{"inboxFolder":"01 Inbox","heading":"Quick notes","dailyFolder":""}"#)
     put("Templates/Day.md", "---\ndate: {{date:YYYY-MM-DD}}\n---\n\n## Quick notes\n\n\n\n## WhatsApp\n")
     let other = tmp.appendingPathComponent("Other")
@@ -113,15 +113,24 @@ func selfTest() -> Bool {
 
     let s = readSettings(root)
     eq(s.dailyFolder + "|" + s.dailyFormat + "|" + s.dailyTemplate, "Daily|MM-DD-YYYY|Templates/Day", "settings: daily notes")
-    eq(s.sourcesDir + "|" + s.videosDir + "|" + s.inboxFolder, "01 Inbox/Sources|Media/Videos|01 Inbox", "settings: folders")
+    eq(s.sourcesDir + "|" + s.videosDir + "|" + s.inboxFolder + "|" + s.peopleDir, "01 Inbox/Sources|Media/Videos|01 Inbox|People", "settings: folders")
+    eq(s.startLines("Source").joined(separator: ","), "type: source", "settings: a type with no properties gets type")
 
     do {
         try saveCapture(page, note: "Use this", to: .today, in: s, at: d)
         eq(get("Daily/12-26-2026.md"), "---\ndate: 2026-12-26\n---\n\n## Quick notes\n\n- 10:42  [[Notes that last]]: Use this\n  > The best tool\n  > asks for nothing.\n\n## WhatsApp\n", "save: new daily note from the template")
-        eq(get("01 Inbox/Sources/Notes that last.md"), "---\ntype: source\nlink: \"https://slowreads.example/notes\"\nauthor: Maya Chen\nsite: Slow Reads\npublished: 2026-12-12\ncaptured: 2026-12-26\n---\n", "save: Source note")
+        eq(get("01 Inbox/Sources/Notes that last.md"), "---\ntype: source\nlink: \"https://slowreads.example/notes\"\nauthor: \"[[Maya Chen]]\"\nsite: Slow Reads\npublished: 2026-12-12\ncaptured: 2026-12-26\n---\n", "save: Source note")
         try saveCapture(page, note: "Again", to: .today, in: s, at: d.addingTimeInterval(60))
         check(get("Daily/12-26-2026.md").contains("- 10:42  [[Notes that last]]: Use this\n  > The best tool\n  > asks for nothing.\n- 10:43  [[Notes that last]]: Again"), "save: second capture under the first")
         check(!fm.fileExists(atPath: root.appendingPathComponent("01 Inbox/Sources/Notes that last (Slow Reads).md").path), "save: same page reuses its Source note")
+        eq(get("People/Maya Chen.md"), "---\nkind: contact\ntype: person\n---\n", "save: author gets a Person note with the Person type's properties")
+        put("People/Friends/Dana Ortiz.md", "---\ntype: person\n---\nKnown\n")
+        put("People/Sam Lee.md", "---\naliases:\n  - Clay Lab\n---\n")
+        eq((try personNote("dana ortiz", in: s)) ?? "", "Dana Ortiz", "person: found in a subfolder, any case")
+        eq((try personNote("Clay Lab", in: s)) ?? "", "Sam Lee", "person: found by alias")
+        eq(get("People/Friends/Dana Ortiz.md"), "---\ntype: person\n---\nKnown\n", "person: an existing note is left as it was")
+        eq(aliases("---\naliases: [A, \"B c\"]\n---\n").joined(separator: "|"), "A|B c", "aliases: inline list")
+        eq(aliases("---\nalias: Solo\n---\n").joined(separator: "|"), "Solo", "aliases: one value")
         var other = page; other.link = "https://elsewhere.example/notes"
         try saveCapture(other, note: "", to: .today, in: s, at: d)
         check(get("Daily/12-26-2026.md").contains("[[Notes that last (Slow Reads)]]"), "save: same title, other page gets its own Source note")

@@ -27,9 +27,17 @@ struct VaultSettings {
     var inboxFolder = "Inbox"
     var sourceFolder = ""       // LifeWorld's Source type folder; "" = Inbox/Sources
     var videoFolder = ""        // LifeWorld's Video type folder; "" = the Source folder
+    var personFolder = ""       // LifeWorld's Person type folder; "" = Inbox/People
+    var props: [String: [(String, String)]] = [:]  // each type's starting properties, as LifeWorld gives a new note
 
     var sourcesDir: String { sourceFolder.isEmpty ? joinPath(inboxFolder, "Sources") : sourceFolder }
     var videosDir: String { videoFolder.isEmpty ? sourcesDir : videoFolder }
+    var peopleDir: String { personFolder.isEmpty ? joinPath(inboxFolder, "People") : personFolder }
+    // The frontmatter lines a new note of this type starts with ("type: person" when LifeWorld gives none).
+    func startLines(_ type: String) -> [String] {
+        let p = props[type] ?? []
+        return p.isEmpty ? ["type: \(type.lowercased())"] : p.map { "\($0.0): \(yaml($0.1))" }
+    }
 }
 
 enum VaultError: LocalizedError {
@@ -90,6 +98,11 @@ func readSettings(_ root: URL) -> VaultSettings {
     func folder(_ name: String) -> String { cleanFolder(types.first { ($0["name"] as? String) == name }?["folder"]) }
     s.sourceFolder = folder("Source")
     s.videoFolder = folder("Video")
+    s.personFolder = folder("Person")
+    for t in types {
+        guard let name = t["name"] as? String, let p = t["props"] as? [String: Any] else { continue }
+        s.props[name] = p.keys.sorted().compactMap { k in (p[k] as? String).map { (k, $0) } }
+    }
     return s
 }
 
@@ -305,8 +318,8 @@ func sourceNote(_ c: Capture, in s: VaultSettings, at d: Date) throws -> String?
     for name in candidates {
         let url = s.root.appendingPathComponent(joinPath(dir, name + ".md"))
         guard let existing = try read(url) else {
-            var fm = ["---", "type: \(c.kind == .video ? "video" : "source")", "link: \(yaml(link))"]
-            if let a = c.author, !a.isEmpty { fm.append("author: \(yaml(a))") }
+            var fm = ["---"] + s.startLines(c.kind == .video ? "Video" : "Source") + ["link: \(yaml(link))"]
+            if let a = c.author, !a.isEmpty { fm.append("author: \(yaml(try personNote(a, in: s).map { "[[\($0)]]" } ?? a))") }
             if let site = c.site, !site.isEmpty { fm.append("site: \(yaml(site))") }
             if let p = c.published { fm.append("published: \(p)") }
             fm.append("captured: \(formatDate(d, "YYYY-MM-DD"))")
@@ -317,6 +330,35 @@ func sourceNote(_ c: Capture, in s: VaultSettings, at d: Date) throws -> String?
         if frontmatterValue(existing, "link") == link { return name }
     }
     return nil
+}
+
+// The author's Person note: found by name or alias (any case) in LifeWorld's Person folder or below,
+// else made there with the Person type's starting properties, as LifeWorld's @ links do. Returns its name.
+func personNote(_ who: String, in s: VaultSettings) throws -> String? {
+    let name = noteName(who)
+    guard !name.isEmpty else { return nil }
+    let dir = s.root.appendingPathComponent(s.peopleDir)
+    let want = name.lowercased()
+    if let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.compactMap({ $0 as? URL }).filter({ $0.pathExtension == "md" }) {
+        if let f = files.first(where: { $0.deletingPathExtension().lastPathComponent.lowercased() == want }) { return f.deletingPathExtension().lastPathComponent }
+        for f in files {
+            guard let text = try? String(contentsOf: f, encoding: .utf8) else { continue }
+            if aliases(text).contains(where: { $0.lowercased() == want }) { return f.deletingPathExtension().lastPathComponent }
+        }
+    }
+    try write((["---"] + s.startLines("Person") + ["---"]).joined(separator: "\n") + "\n", to: dir.appendingPathComponent(name + ".md"))
+    return name
+}
+// A note's aliases: "aliases: [A, B]", "aliases: A, B" or a "- A" list under it (Obsidian's forms).
+func aliases(_ text0: String) -> [String] {
+    let text = text0.replacingOccurrences(of: "\r\n", with: "\n")
+    guard text.hasPrefix("---\n"), let end = text.range(of: "\n---", range: text.index(text.startIndex, offsetBy: 4)..<text.endIndex) else { return [] }
+    let lines = text[text.index(text.startIndex, offsetBy: 4)..<end.lowerBound].components(separatedBy: "\n")
+    let clean = { (v: Substring) in v.trimmingCharacters(in: CharacterSet(charactersIn: " \"'")) }
+    guard let i = lines.firstIndex(where: { $0.hasPrefix("aliases:") || $0.hasPrefix("alias:") }) else { return [] }
+    let v = lines[i].drop { $0 != ":" }.dropFirst().trimmingCharacters(in: .whitespaces)
+    if !v.isEmpty { return v.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).split(separator: ",").map(clean).filter { !$0.isEmpty } }
+    return lines[(i + 1)...].prefix { $0.hasPrefix("  -") || $0.hasPrefix("- ") }.map { clean($0.drop { $0 != "-" }.dropFirst()) }.filter { !$0.isEmpty }
 }
 
 // Today's daily note, made from the daily note template when it doesn't exist yet.
