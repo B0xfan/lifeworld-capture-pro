@@ -269,7 +269,7 @@ private struct QuoteView: View {
 private struct PictureStrip: View {
     let model: CaptureModel
     var body: some View {
-        HStack(spacing: 8) {
+        ScrollView(.horizontal) { HStack(spacing: 8) {
             ForEach(Array(model.pictures.enumerated()), id: \.offset) { i, p in
                 ZStack(alignment: .topTrailing) {
                     Group {
@@ -284,7 +284,8 @@ private struct PictureStrip: View {
                     .buttonStyle(.plain).padding(3).help("Leave this picture out").accessibilityLabel("Leave this picture out")
                 }
             }
-        }
+        } }
+        .scrollIndicators(.never)  // many pictures scroll sideways instead of running off the window
     }
 }
 
@@ -368,10 +369,12 @@ final class CapturePanel: NSPanel {
     init() {
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             let code = Int(e.keyCode), cmd = e.modifierFlags.contains(.command), win = e.windowNumber
+            let typed = e.charactersIgnoringModifiers?.lowercased()  // the letter, so ⌘V works on Dvorak and other layouts
+            let onlyCmd = e.modifierFlags.intersection([.shift, .option, .control]).isEmpty
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self, self.isOpen, win == self.panel.windowNumber else { return false }
                 // ⌘V with a picture on the clipboard adds the picture; text pastes into the box as usual.
-                if cmd, code == kVK_ANSI_V, e.modifierFlags.intersection([.shift, .option, .control]).isEmpty {
+                if cmd, onlyCmd, typed == "v" {
                     let pics = pictures(from: .general)
                     if pics.isEmpty { return false }
                     self.model.pictures += pics

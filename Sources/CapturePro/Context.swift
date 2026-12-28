@@ -98,6 +98,11 @@ return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):''].j
         return text
     }
 
+    // Whether the app has a window you are in (unknown without Accessibility: treated as no).
+    static func hasFocusedWindow(_ app: NSRunningApplication) -> Bool {
+        trusted && ax(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute) != nil
+    }
+
     static func windowTitle(of app: NSRunningApplication) -> String {
         guard trusted else { return "" }
         let el = AXUIElementCreateApplication(app.processIdentifier)
