@@ -14,7 +14,11 @@ struct Capture {
     var published: String?  // YYYY-MM-DD
     var seconds: Int?       // video or song position
     var selection = ""
+    var embeds: [String] = []  // picture files already in the vault, shown under the line; set by saveCapture
 }
+
+// A picture added to a capture: its bytes and file extension ("png", "jpg").
+struct Picture: Equatable { var data: Data; var ext: String }
 
 struct VaultSettings {
     var root: URL
@@ -39,6 +43,7 @@ struct VaultSettings {
     var fields: [String: String] = [:]  // task properties renamed in TaskNotes' field mapping
     var planOnDay = false           // "Placing on a day" set to plan: checkbox tasks get ⏳, not 📅
     var checkboxTag = ""
+    var attachmentFolder = "/"      // Obsidian's "Default location for new attachments": "/", "./", "./sub" or a folder
     func field(_ key: String) -> String { fields[key] ?? key }
 
     var sourcesDir: String { sourceFolder.isEmpty ? joinPath(inboxFolder, "Sources") : sourceFolder }
@@ -111,6 +116,7 @@ func readSettings(_ root: URL) throws -> VaultSettings {
         s.newestOnTop = (cap["newestOnTop"] as? Bool) ?? false
         if !cleanFolder(cap["inboxFolder"]).isEmpty { s.inboxFolder = cleanFolder(cap["inboxFolder"]) }
     }
+    if let a = (try json(obs.appendingPathComponent("app.json")))?["attachmentFolderPath"] as? String, !a.isEmpty { s.attachmentFolder = a }
     let lw = try json(obs.appendingPathComponent("plugins/lifeworld/data.json"))
     let types = ((lw?["lifeworld"] as? [String: Any])?["bullets"] as? [String: Any])?["types"] as? [[String: Any]] ?? []
     func folder(_ name: String) -> String { cleanFolder(types.first { ($0["name"] as? String) == name }?["folder"]) }
@@ -321,6 +327,8 @@ func dailyEntry(_ c: Capture, note: String, source: String?, at d: Date) -> Stri
     case .none: lead = ""
     }
     var line = "- \(formatDate(d, "HH:mm"))  " + [lead, words].filter { !$0.isEmpty }.joined(separator: lead.isEmpty ? "" : ": ")
+    // Before the quote: a line after "> ..." would be drawn inside the quote.
+    for e in c.embeds { line += "\n  ![[\(e)]]" }
     let quote = c.selection.trimmingCharacters(in: .whitespacesAndNewlines)
     if !quote.isEmpty {
         line += "\n" + quote.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines)
@@ -338,11 +346,30 @@ func read(_ url: URL) throws -> String? {
     guard let s = try? String(contentsOf: url, encoding: .utf8) else { throw VaultError.unreadable(url.lastPathComponent) }
     return s
 }
-func write(_ s: String, to url: URL, in root: URL) throws {
+func write(_ s: String, to url: URL, in root: URL) throws { try write(Data(s.utf8), to: url, in: root) }
+func write(_ data: Data, to url: URL, in root: URL) throws {
     // A daily note format or folder setting must never lead out of the vault.
     guard url.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/") else { throw VaultError.outside(url.lastPathComponent) }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try s.write(to: url, atomically: true, encoding: .utf8)
+    try data.write(to: url, options: .atomic)
+}
+
+// Pictures go where Obsidian puts pasted ones, named the way Obsidian names them ("Pasted image 20261228083705.png").
+// `noteFolder` is the folder of the note they go into, for the "./" settings. Returns the file names for ![[...]].
+func savePictures(_ pics: [Picture], noteFolder: String, in s: VaultSettings, at d: Date) throws -> [String] {
+    let a = s.attachmentFolder.trimmingCharacters(in: .whitespaces)
+    let dir = a == "/" ? "" : a.hasPrefix("./") ? joinPath(noteFolder, cleanFolder(String(a.dropFirst(2)))) : cleanFolder(a)
+    var names: [String] = []
+    for p in pics {
+        let base = "Pasted image \(formatDate(d, "YYYYMMDDHHmmss"))"
+        var name = "\(base).\(p.ext)", n = 1
+        while names.contains(name) || FileManager.default.fileExists(atPath: s.root.appendingPathComponent(joinPath(dir, name)).path) {
+            name = "\(base) \(n).\(p.ext)"; n += 1
+        }
+        try write(p.data, to: s.root.appendingPathComponent(joinPath(dir, name)), in: s.root)
+        names.append(name)
+    }
+    return names
 }
 func frontmatterValue(_ text0: String, _ key: String) -> String? {
     let text = text0.replacingOccurrences(of: "\r\n", with: "\n")
@@ -466,7 +493,7 @@ func captureBody(_ c: Capture, note: String, source: String?, at d: Date) -> Str
 // Writes one capture and returns the vault path of the note it went into. `project` is linked from it;
 // each of `people` your words link to gets a Person note when there isn't one.
 @discardableResult
-func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultSettings, project: ProjectRef? = nil, people: [String] = [], at d: Date = Date()) throws -> String {
+func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultSettings, project: ProjectRef? = nil, people: [String] = [], pictures: [Picture] = [], at d: Date = Date()) throws -> String {
     // What other apps give is one line each (a page title can hold a line break); only the selection keeps its lines.
     var c = c0
     c.app = oneLine(c.app); c.title = oneLine(c.title)
@@ -476,6 +503,15 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
         guard let first = note.components(separatedBy: .newlines).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { throw TaskError.noWords }
         if understand(oneLine(first), today: formatDate(d, "YYYY-MM-DD")).title.isEmpty { throw TaskError.onlyWhen }
     }
+    let folder: String
+    switch dest {
+    case .today: folder = (dailyURL(s, d).path.replacingOccurrences(of: s.root.path + "/", with: "") as NSString).deletingLastPathComponent
+    // shortcut: a checkbox task goes in that day's daily note, but "./" pictures go by the tasks folder; fine unless "./" is used with checkbox tasks.
+    case .task: folder = s.tasksFolder
+    case .note(let p): folder = (p as NSString).deletingLastPathComponent
+    case .inbox, .readLater: folder = s.inboxFolder
+    }
+    c.embeds = try savePictures(pictures, noteFolder: folder, in: s, at: d)
     let source = try sourceNote(c, in: s, at: d)
     for p in people where note.contains("[[\(p)]]") { _ = try personNote(p, in: s) }
     let line = { dailyEntry(c, note: project.map { "\(note.trimmingCharacters(in: .whitespacesAndNewlines)) [[\($0.name)]]" } ?? note, source: source, at: d) }

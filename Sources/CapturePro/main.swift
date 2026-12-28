@@ -291,6 +291,39 @@ func selfTest() -> Bool {
         var tplMd = s; tplMd.dailyTemplate = "Templates/Day.md"
         try saveCapture(Capture(), note: "x", to: .today, in: tplMd, at: d.addingTimeInterval(2 * 86400))
         check(get("Daily/12-28-2026.md").hasPrefix("---\ndate: 2026-12-28\n"), "save: a template named with .md is used")
+
+        // Pictures: saved where Obsidian puts attachments, named as Obsidian names pasted ones, shown under the line.
+        let pic = Picture(data: Data([0x89, 0x50, 0x4e, 0x47]), ext: "png")
+        var att = s; att.attachmentFolder = "Assets/Images"
+        try saveCapture(page, note: "With a picture", to: .today, in: att, pictures: [pic, pic], at: d.addingTimeInterval(3 * 86400))
+        check(get("Daily/12-29-2026.md").contains("- 10:42  [[Notes that last]]: With a picture\n  ![[Pasted image 20261229104205.png]]\n  ![[Pasted image 20261229104205 1.png]]\n  > The best tool\n"), "pictures: shown under the daily line, before the quote")
+        check((try? Data(contentsOf: root.appendingPathComponent("Assets/Images/Pasted image 20261229104205 1.png"))) == pic.data, "pictures: written into the attachment folder, never over each other")
+        var rel = s; rel.attachmentFolder = "./attachments"
+        let pn = try saveCapture(Capture(), note: "Pic note", to: .inbox, in: rel, pictures: [pic], at: d)
+        eq(get(pn), "---\ntype: capture\ncreated: 2026-12-26T10:42\n---\n\nPic note\n\n![[Pasted image 20261226104205.png]]\n", "pictures: in an inbox note")
+        check(fm.fileExists(atPath: root.appendingPathComponent("01 Inbox/attachments/Pasted image 20261226104205.png").path), "pictures: \"./\" means beside the note")
+        try saveCapture(Capture(), note: "", to: .today, in: s, pictures: [pic], at: d.addingTimeInterval(4 * 86400))
+        check(fm.fileExists(atPath: root.appendingPathComponent("Pasted image 20261230104205.png").path), "pictures: \"/\" means the vault's top folder")
+
+        // ⌘V: what counts as a picture on the clipboard
+        let pb = NSPasteboard(name: NSPasteboard.Name("capturepro-selftest-\(getpid())"))
+        defer { pb.releaseGlobally() }
+        let bmp = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let pngData = bmp.representation(using: .png, properties: [:])!, tiffData = bmp.tiffRepresentation!
+        pb.clearContents(); pb.setData(pngData, forType: .png)
+        check(pictures(from: pb) == [Picture(data: pngData, ext: "png")], "paste: a copied picture")
+        pb.declareTypes([.png, .string], owner: nil); pb.setData(pngData, forType: .png); pb.setString("https://img.example/a.png", forType: .string)
+        check(pictures(from: pb).count == 1, "paste: a browser's Copy Image (the picture plus its address)")
+        pb.declareTypes([.tiff, .string], owner: nil); pb.setData(tiffData, forType: .tiff); pb.setString("Words from Pages", forType: .string)
+        check(pictures(from: pb).isEmpty, "paste: text that carries a picture along pastes as text")
+        pb.clearContents(); pb.setData(tiffData, forType: .tiff)
+        check(pictures(from: pb).first?.ext == "png", "paste: a TIFF picture becomes PNG")
+        let tiffFile = tmp.appendingPathComponent("shot.tiff"), pngFile = tmp.appendingPathComponent("shot.png"), txtFile = tmp.appendingPathComponent("notes.txt")
+        try tiffData.write(to: tiffFile); try pngData.write(to: pngFile); try Data("hi".utf8).write(to: txtFile)
+        pb.clearContents(); pb.writeObjects([pngFile as NSURL, tiffFile as NSURL])
+        check(pictures(from: pb).map(\.ext) == ["png", "png"] && pictures(from: pb).first?.data == pngData, "paste: picture files copied in Finder, kept as they are or made PNG")
+        pb.clearContents(); pb.writeObjects([txtFile as NSURL])
+        check(pictures(from: pb).isEmpty, "paste: a file that isn't a picture is not added")
     } catch {
         check(false, "save threw: \(error)")
     }
@@ -334,6 +367,19 @@ func selfTest() -> Bool {
         m.capture = mail
         set(m)
         snap(CaptureView(model: m).padding(30).background(bg), "menu-\(name)-dark", .darkAqua, to: folder)
+    }
+
+    // A pasted picture
+    let photo = NSImage(size: NSSize(width: 240, height: 160), flipped: false) { r in
+        NSGradient(starting: NSColor(red: 0.85, green: 0.55, blue: 0.35, alpha: 1), ending: NSColor(red: 0.30, green: 0.40, blue: 0.55, alpha: 1))?.draw(in: r, angle: 35)
+        return true
+    }
+    if let t = photo.tiffRepresentation, let png = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) {
+        let m = CaptureModel()
+        m.capture = samples[0].1
+        m.note = "Glaze colors to try"
+        m.pictures = [Picture(data: png, ext: "png"), Picture(data: png, ext: "png")]
+        snap(CaptureView(model: m).padding(30).background(bg), "capture-picture-dark", .darkAqua, to: folder)
     }
 
     let ask = CaptureModel()

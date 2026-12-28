@@ -10,6 +10,8 @@ import Carbon.HIToolbox
     private var shortcut = Shortcut.saved
     private var hotKey: EventHotKeyRef?
     private var lastSaveFailed = false
+    // The last ordinary app you were in. A menu bar app (CleanYard after a screenshot, say) can stay "front" with no window.
+    private var lastRegular = NSWorkspace.shared.frontmostApplication.flatMap { $0.activationPolicy == .regular ? $0 : nil }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -43,6 +45,10 @@ import Carbon.HIToolbox
         settings.model.pause = { [weak self] in self?.unregister() }
         settings.model.resume = { [weak self] in self?.resumeShortcut() }
         settings.model.isLive = { [weak self] in self?.hotKey != nil }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, a.activationPolicy == .regular else { return }
+            MainActor.assumeIsolated { self?.lastRegular = a }
+        }
         installHotKeyHandler()
         if !register(shortcut) { NSLog("CapturePro: the shortcut %@ is taken", shortcut.label) }
         Context.askAccessibility()
@@ -90,7 +96,9 @@ import Carbon.HIToolbox
 
     func startCapture(from app: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) {
         if panel.isOpen { panel.show(); return }
-        let src = app.flatMap { $0.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : $0 }
+        let front = app.flatMap { $0.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : $0 }
+        let last = lastRegular.flatMap { $0.isTerminated ? nil : $0 }
+        let src = front?.activationPolicy == .regular ? front : (last ?? front)
         let m = panel.model
         // After a failed save your words and choice wait for the next try; otherwise each capture starts fresh on Today.
         m.reset(keepWords: lastSaveFailed)
@@ -114,7 +122,7 @@ import Carbon.HIToolbox
         let m = panel.model
         guard let root = findVault() else { lastSaveFailed = true; m.message = VaultError.noVault.localizedDescription; return }
         do {
-            try saveCapture(m.capture, note: m.note, to: m.dest, in: readSettings(root), project: m.project, people: m.people)
+            try saveCapture(m.capture, note: m.note, to: m.dest, in: readSettings(root), project: m.project, people: m.people, pictures: m.pictures)
             lastSaveFailed = false
             panel.close()
         } catch {

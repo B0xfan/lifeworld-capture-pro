@@ -3,6 +3,7 @@
 import AppKit
 import Carbon.HIToolbox
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor @Observable final class CaptureModel {
     var capture = Capture()
@@ -11,6 +12,7 @@ import SwiftUI
     var message = ""          // an error to show; the window stays open so nothing typed is lost
     var reading = false       // the page or song is still being read
     var needsAccess = false   // Accessibility is off, so your selection can't come in
+    var pictures: [Picture] = []  // pasted with ⌘V; saved into the vault with the capture
     var onSave: () -> Void = {}
     var onClose: () -> Void = {}
     var onOpenAccess: () -> Void = {}
@@ -32,7 +34,7 @@ import SwiftUI
     }
 
     func reset(keepWords: Bool) {
-        if !keepWords { note = ""; dest = .today; project = nil; people = [] }
+        if !keepWords { note = ""; dest = .today; project = nil; people = []; pictures = [] }
         menu = nil; lists = nil
     }
 
@@ -77,7 +79,7 @@ import SwiftUI
     }
 
     var canSave: Bool {
-        !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pictures.isEmpty
             || !capture.selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || capture.link != nil
     }
 }
@@ -99,7 +101,7 @@ struct CaptureView: View {
                 }
                 ZStack(alignment: .topLeading) {
                     if model.note.isEmpty {
-                        Text("Type a thought, or just save").foregroundStyle(mute).padding(.top, 1).padding(.leading, 5)
+                        Text("Type a thought, paste a picture, or just save").foregroundStyle(mute).padding(.top, 1).padding(.leading, 5)
                     }
                     TextEditor(text: $model.note)
                         .focused($typing)
@@ -111,6 +113,7 @@ struct CaptureView: View {
                 }
                 .font(.system(size: 17))
                 .frame(minHeight: 70, maxHeight: 160)
+                if !model.pictures.isEmpty { PictureStrip(pictures: $model.pictures) }
                 HStack(spacing: 6) {
                     SourcePills(capture: model.capture, reading: model.reading)
                     if let p = model.project {
@@ -262,6 +265,53 @@ private struct QuoteView: View {
     }
 }
 
+// The pasted pictures, small, each with an × to take it out.
+private struct PictureStrip: View {
+    @Binding var pictures: [Picture]
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(Array(pictures.enumerated()), id: \.offset) { i, p in
+                ZStack(alignment: .topTrailing) {
+                    Group {
+                        if let img = NSImage(data: p.data) { Image(nsImage: img).resizable().scaledToFill() } else { chip }
+                    }
+                    .frame(width: 64, height: 64).clipShape(.rect(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.14)))
+                    Button { pictures.remove(at: i) } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(ink)
+                            .frame(width: 18, height: 18).background(Color.black.opacity(0.6), in: .circle)
+                    }
+                    .buttonStyle(.plain).padding(3).help("Leave this picture out").accessibilityLabel("Leave this picture out")
+                }
+            }
+        }
+    }
+}
+
+// What ⌘V brings in as pictures: picture files copied in Finder, else a copied picture (a screenshot, "Copy Image" in a
+// browser). Copied text that carries a picture along (Pages adds one) pastes as text; a lone web address beside a
+// picture (browsers add the picture's own) doesn't count as text. Formats Obsidian can't show become PNG.
+func pictures(from pb: NSPasteboard) -> [Picture] {
+    let shown: Set = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"]
+    func png(_ data: Data?) -> Picture? {
+        guard let data, let rep = NSImage(data: data).flatMap({ $0.tiffRepresentation }).flatMap(NSBitmapImageRep.init(data:)),
+              let out = rep.representation(using: .png, properties: [:]) else { return nil }
+        return Picture(data: out, ext: "png")
+    }
+    let files = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier]]) as? [URL] ?? []
+    if !files.isEmpty {
+        return files.compactMap { u in
+            let ext = u.pathExtension.lowercased(), data = try? Data(contentsOf: u)
+            return shown.contains(ext) ? data.map { Picture(data: $0, ext: ext) } : png(data)
+        }
+    }
+    let text = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard text.isEmpty || (text.hasPrefix("http") && !text.contains(where: \.isWhitespace)) else { return [] }
+    if let d = pb.data(forType: .png) { return [Picture(data: d, ext: "png")] }
+    if let d = pb.data(forType: NSPasteboard.PasteboardType(UTType.jpeg.identifier)) { return [Picture(data: d, ext: "jpg")] }
+    return png(pb.data(forType: .tiff)).map { [$0] } ?? []
+}
+
 private struct SourcePills: View {
     let capture: Capture
     let reading: Bool
@@ -319,7 +369,15 @@ final class CapturePanel: NSPanel {
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             let code = Int(e.keyCode), cmd = e.modifierFlags.contains(.command), win = e.windowNumber
             let handled = MainActor.assumeIsolated { () -> Bool in
-                guard let self, self.model.menu != nil, self.isOpen, !cmd, win == self.panel.windowNumber else { return false }
+                guard let self, self.isOpen, win == self.panel.windowNumber else { return false }
+                // ⌘V with a picture on the clipboard adds the picture; text pastes into the box as usual.
+                if cmd, code == kVK_ANSI_V, e.modifierFlags.intersection([.shift, .option, .control]).isEmpty {
+                    let pics = pictures(from: .general)
+                    if pics.isEmpty { return false }
+                    self.model.pictures += pics
+                    return true
+                }
+                guard self.model.menu != nil, !cmd else { return false }
                 // Keys that are finishing a Japanese or Chinese word belong to the typing, not the menu.
                 if (self.panel.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
                 let m = self.model
