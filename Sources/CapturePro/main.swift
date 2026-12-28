@@ -304,6 +304,8 @@ func selfTest() -> Bool {
         check(fm.fileExists(atPath: root.appendingPathComponent("01 Inbox/attachments/Pasted image 20261226104205.png").path), "pictures: \"./\" means beside the note")
         try saveCapture(Capture(), note: "", to: .today, in: s, pictures: [pic], at: d.addingTimeInterval(4 * 86400))
         check(fm.fileExists(atPath: root.appendingPathComponent("Pasted image 20261230104205.png").path), "pictures: \"/\" means the vault's top folder")
+        do { try saveCapture(Capture(), note: "x", to: .note("Gone too.md"), in: att, pictures: [pic], at: d.addingTimeInterval(5 * 86400)); check(false, "pictures: a failed save is refused") }
+        catch { check(!fm.fileExists(atPath: root.appendingPathComponent("Assets/Images/Pasted image 20261231104205.png").path), "pictures: a failed save leaves no picture behind") }
 
         // ⌘V: what counts as a picture on the clipboard
         let pb = NSPasteboard(name: NSPasteboard.Name("capturepro-selftest-\(getpid())"))

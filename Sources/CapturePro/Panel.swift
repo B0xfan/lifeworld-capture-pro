@@ -113,7 +113,7 @@ struct CaptureView: View {
                 }
                 .font(.system(size: 17))
                 .frame(minHeight: 70, maxHeight: 160)
-                if !model.pictures.isEmpty { PictureStrip(pictures: $model.pictures) }
+                if !model.pictures.isEmpty { PictureStrip(model: model) }
                 HStack(spacing: 6) {
                     SourcePills(capture: model.capture, reading: model.reading)
                     if let p = model.project {
@@ -265,19 +265,19 @@ private struct QuoteView: View {
     }
 }
 
-// The pasted pictures, small, each with an × to take it out.
+// The pasted pictures, small, each with an × to take it out. Reads only the pictures, so typing doesn't redraw them.
 private struct PictureStrip: View {
-    @Binding var pictures: [Picture]
+    let model: CaptureModel
     var body: some View {
         HStack(spacing: 8) {
-            ForEach(Array(pictures.enumerated()), id: \.offset) { i, p in
+            ForEach(Array(model.pictures.enumerated()), id: \.offset) { i, p in
                 ZStack(alignment: .topTrailing) {
                     Group {
                         if let img = NSImage(data: p.data) { Image(nsImage: img).resizable().scaledToFill() } else { chip }
                     }
                     .frame(width: 64, height: 64).clipShape(.rect(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.14)))
-                    Button { pictures.remove(at: i) } label: {
+                    Button { model.pictures.remove(at: i) } label: {
                         Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(ink)
                             .frame(width: 18, height: 18).background(Color.black.opacity(0.6), in: .circle)
                     }

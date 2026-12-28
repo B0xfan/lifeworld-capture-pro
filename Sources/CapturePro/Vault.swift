@@ -355,21 +355,20 @@ func write(_ data: Data, to url: URL, in root: URL) throws {
 }
 
 // Pictures go where Obsidian puts pasted ones, named the way Obsidian names them ("Pasted image 20261228083705.png").
-// `noteFolder` is the folder of the note they go into, for the "./" settings. Returns the file names for ![[...]].
-func savePictures(_ pics: [Picture], noteFolder: String, in s: VaultSettings, at d: Date) throws -> [String] {
+// `noteFolder` is the folder of the note they go into, for the "./" settings. Returns where each was written.
+func savePictures(_ pics: [Picture], noteFolder: String, in s: VaultSettings, at d: Date) throws -> [URL] {
     let a = s.attachmentFolder.trimmingCharacters(in: .whitespaces)
     let dir = a == "/" ? "" : a.hasPrefix("./") ? joinPath(noteFolder, cleanFolder(String(a.dropFirst(2)))) : cleanFolder(a)
-    var names: [String] = []
+    var urls: [URL] = []
     for p in pics {
         let base = "Pasted image \(formatDate(d, "YYYYMMDDHHmmss"))"
         var name = "\(base).\(p.ext)", n = 1
-        while names.contains(name) || FileManager.default.fileExists(atPath: s.root.appendingPathComponent(joinPath(dir, name)).path) {
-            name = "\(base) \(n).\(p.ext)"; n += 1
-        }
-        try write(p.data, to: s.root.appendingPathComponent(joinPath(dir, name)), in: s.root)
-        names.append(name)
+        while FileManager.default.fileExists(atPath: s.root.appendingPathComponent(joinPath(dir, name)).path) { name = "\(base) \(n).\(p.ext)"; n += 1 }
+        let url = s.root.appendingPathComponent(joinPath(dir, name))
+        try write(p.data, to: url, in: s.root)
+        urls.append(url)
     }
-    return names
+    return urls
 }
 func frontmatterValue(_ text0: String, _ key: String) -> String? {
     let text = text0.replacingOccurrences(of: "\r\n", with: "\n")
@@ -511,36 +510,41 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
     case .note(let p): folder = (p as NSString).deletingLastPathComponent
     case .inbox, .readLater: folder = s.inboxFolder
     }
-    c.embeds = try savePictures(pictures, noteFolder: folder, in: s, at: d)
-    let source = try sourceNote(c, in: s, at: d)
-    for p in people where note.contains("[[\(p)]]") { _ = try personNote(p, in: s) }
-    let line = { dailyEntry(c, note: project.map { "\(note.trimmingCharacters(in: .whitespacesAndNewlines)) [[\($0.name)]]" } ?? note, source: source, at: d) }
-    switch dest {
-    case .today:
-        return try addToDaily(s, d, heading: s.heading, entry: line())
-    case .task:
-        return try saveTask(c, note: note, source: source, project: project, in: s, at: d)
-    case .note(let path):
-        let url = s.root.appendingPathComponent(path)
-        guard let text = try read(url) else { throw VaultError.unreadable(path) }
-        let body = text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
-        let lastLine = body.components(separatedBy: "\n").last ?? ""
-        let gap = body.isEmpty ? "" : lastLine.range(of: "^\\s*([-*+] |>)", options: .regularExpression) != nil ? "\n" : "\n\n"
-        try write(body + gap + line() + "\n", to: url, in: s.root)
-        return path
-    case .inbox, .readLater:
-        let firstLine = note.split(separator: "\n").first.map(String.init) ?? ""
-        // A first line with nothing a file name can hold ("???") falls back, so the note is never a hidden ".md".
-        let title = [firstLine, c.title].map { noteName($0) }.first { !$0.isEmpty } ?? "Capture \(formatDate(d, "YYYY-MM-DD HH-mm"))"
-        var name = title, n = 2
-        while FileManager.default.fileExists(atPath: s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md")).path) { name = "\(title) \(n)"; n += 1 }
-        var fm = ["---", "type: capture", "created: \(formatDate(d, "YYYY-MM-DD[T]HH:mm"))"]
-        if let source { fm.append("source: \(yaml("[[\(source)]]"))") } else if let l = c.link { fm.append("source_url: \(yaml(l))") }
-        if let project { fm.append("project: \(yaml("[[\(project.name)]]"))") }
-        if dest == .readLater { fm += ["tags:", "  - read-later"] }
-        fm.append("---")
-        let url = s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md"))
-        try write(fm.joined(separator: "\n") + "\n\n" + captureBody(c, note: note, source: source, at: d) + "\n", to: url, in: s.root)
-        return joinPath(s.inboxFolder, name + ".md")
+    let picURLs = try savePictures(pictures, noteFolder: folder, in: s, at: d)
+    c.embeds = picURLs.map(\.lastPathComponent)
+    func finish() throws -> String {
+        let source = try sourceNote(c, in: s, at: d)
+        for p in people where note.contains("[[\(p)]]") { _ = try personNote(p, in: s) }
+        let line = { dailyEntry(c, note: project.map { "\(note.trimmingCharacters(in: .whitespacesAndNewlines)) [[\($0.name)]]" } ?? note, source: source, at: d) }
+        switch dest {
+        case .today:
+            return try addToDaily(s, d, heading: s.heading, entry: line())
+        case .task:
+            return try saveTask(c, note: note, source: source, project: project, in: s, at: d)
+        case .note(let path):
+            let url = s.root.appendingPathComponent(path)
+            guard let text = try read(url) else { throw VaultError.unreadable(path) }
+            let body = text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+            let lastLine = body.components(separatedBy: "\n").last ?? ""
+            let gap = body.isEmpty ? "" : lastLine.range(of: "^\\s*([-*+] |>)", options: .regularExpression) != nil ? "\n" : "\n\n"
+            try write(body + gap + line() + "\n", to: url, in: s.root)
+            return path
+        case .inbox, .readLater:
+            let firstLine = note.split(separator: "\n").first.map(String.init) ?? ""
+            // A first line with nothing a file name can hold ("???") falls back, so the note is never a hidden ".md".
+            let title = [firstLine, c.title].map { noteName($0) }.first { !$0.isEmpty } ?? "Capture \(formatDate(d, "YYYY-MM-DD HH-mm"))"
+            var name = title, n = 2
+            while FileManager.default.fileExists(atPath: s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md")).path) { name = "\(title) \(n)"; n += 1 }
+            var fm = ["---", "type: capture", "created: \(formatDate(d, "YYYY-MM-DD[T]HH:mm"))"]
+            if let source { fm.append("source: \(yaml("[[\(source)]]"))") } else if let l = c.link { fm.append("source_url: \(yaml(l))") }
+            if let project { fm.append("project: \(yaml("[[\(project.name)]]"))") }
+            if dest == .readLater { fm += ["tags:", "  - read-later"] }
+            fm.append("---")
+            let url = s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md"))
+            try write(fm.joined(separator: "\n") + "\n\n" + captureBody(c, note: note, source: source, at: d) + "\n", to: url, in: s.root)
+            return joinPath(s.inboxFolder, name + ".md")
+        }
     }
+    // A save that fails leaves no stray pictures behind (a retry writes them again).
+    do { return try finish() } catch { for u in picURLs { try? FileManager.default.removeItem(at: u) }; throw error }
 }
