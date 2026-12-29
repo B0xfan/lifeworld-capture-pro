@@ -35,13 +35,14 @@ enum FilingError: LocalizedError {
 private let todoWords = "call|phone|text|email|e-mail|mail|buy|order|get|pick up|book|pay|send|remind me|remember to|need to|have to|must|should|don't forget|schedule|fix|finish|check|ask|tell|write|clean|make"
 
 // Spoken times as Capture Pro reads typed ones: "at three" -> "at 3pm". A bare hour 1 to 6 is afternoon, 7 to 11
-// morning, as people say them out loud, unless "in the morning / afternoon / evening" or "tonight" follows; any other
+// morning, as people say them out loud, unless "(in the / this) morning / afternoon / evening" or "tonight" follows (after a
+// day word too: "at seven tomorrow evening"); any other
 // word after it must be a day or a joining word ("at one point", "at three forks" are no time).
 // shortcut: "half past", "quarter to" are not read.
 func spokenTimes(_ s: String) -> String {
     let nums = ["one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12]
     var out = s
-    let re = try! NSRegularExpression(pattern: "\\bat (one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[0-9]{1,2})(?::([0-9]{2}))?( ?o'clock)?(?! ?(?:[0-9]|am|pm|a\\.m\\.|p\\.m\\.|:))\\b(?:(?=\\s+(in the (?:morning|afternoon|evening)|tonight)\\b)|(?!\\s+(?!(?:on|today|tomorrow|and|to|for|about|with|this|next|please|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b)[a-z]))", options: .caseInsensitive)
+    let re = try! NSRegularExpression(pattern: "\\bat (one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[0-9]{1,2})(?::([0-9]{2}))?( ?o'clock)?(?! ?(?:[0-9]|am|pm|a\\.m\\.|p\\.m\\.|:))\\b(?:(?=\\s+(?:(?:today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\s+)?((?:in the |this )?(?:morning|afternoon|evening)|tonight|at night)\\b)|(?!\\s+(?!(?:on|today|tomorrow|and|to|for|about|with|this|next|please|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b)[a-z]))", options: .caseInsensitive)
     for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() {
         let ns = s as NSString
         let w = ns.substring(with: m.range(at: 1)).lowercased()
@@ -55,12 +56,19 @@ func spokenTimes(_ s: String) -> String {
     return out
 }
 
-// The first sentence: the task's name. "Dr. Smith" does not end one; "3 p.m." keeps its last dot, so it reads as a time.
+// The first sentence: the task's name. "Dr. Smith" does not end one, nor does "3 p.m." unless a capital follows
+// ("at 3 p.m. on Friday" is one sentence); "p.m." keeps its last dot, so it still reads as a time.
 func firstSentence(_ s: String) -> String {
     let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let r = t.range(of: "(?<!\\b(?:dr|mr|mrs|ms|st|jr|sr|vs))[.!?](\\s|$)", options: [.regularExpression, .caseInsensitive]) else { return t }
-    let first = String(t[..<r.lowerBound])
-    return first.range(of: "\\b[ap]\\.m$", options: [.regularExpression, .caseInsensitive]) != nil ? first + "." : first
+    let ends = try! NSRegularExpression(pattern: "(?<!\\b(?:[Dd]r|[Mm]rs?|[Mm]s|[Ss]t|[Jj]r|[Ss]r|vs))[.!?](?:\\s+|$)")
+    let ns = t as NSString
+    for m in ends.matches(in: t, range: NSRange(location: 0, length: ns.length)) {
+        let first = ns.substring(to: m.range.location)
+        guard first.range(of: "\\b[aApP]\\.[mM]$", options: .regularExpression) != nil else { return first }
+        let next = m.range.upperBound < ns.length ? ns.substring(with: NSRange(location: m.range.upperBound, length: 1)) : ""
+        if next.isEmpty || next.first!.isUppercase { return first + "." }
+    }
+    return t
 }
 
 // "task ..." or "note ..." said first chooses; else a day, a time or a to-do word makes it both, anything else
@@ -70,7 +78,7 @@ func guessKind(_ words0: String, today: String, todo: Bool? = nil) -> (SaveAs, S
     if let m = words.range(of: "^(task|note)\\b[\\s,.:;-]*", options: [.regularExpression, .caseInsensitive]) {
         let rest = String(words[m.upperBound...])
         let kind: SaveAs = words.lowercased().hasPrefix("task") ? .task : .note
-        return (kind, rest.isEmpty ? rest : rest.prefix(1).uppercased() + rest.dropFirst())
+        return (kind, rest.isEmpty ? words : rest.prefix(1).uppercased() + rest.dropFirst())  // "Note" alone is the note
     }
     // "this morning" alone is when it happened, not a day for a task.
     let probe = oneLine(firstSentence(words)).replacingOccurrences(of: "\\b(in the |this )?(morning|afternoon|evening)\\b", with: " ", options: [.regularExpression, .caseInsensitive])

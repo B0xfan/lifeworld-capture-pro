@@ -25,6 +25,9 @@ func selfTest() -> Bool {
     check(firstSentence("One thing. Two things.") == "One thing", "first sentence")
     check(firstSentence("Call Dr. Smith on Friday. Bring notes.") == "Call Dr. Smith on Friday", "'Dr.' does not end a sentence")
     check(firstSentence("Friday at 3 p.m. Then lunch.") == "Friday at 3 p.m.", "'p.m.' keeps its dot")
+    check(firstSentence("Meet Ana at 3 p.m. on Friday. Bring the forms.") == "Meet Ana at 3 p.m. on Friday", "'p.m.' then a small letter is one sentence")
+    check(spokenTimes("at seven tomorrow evening") == "at 7pm tomorrow evening" && spokenTimes("at three this afternoon") == "at 3pm this afternoon", "a half after the day word counts")
+    check(guessKind("Note", today: today) == (.note, "Note"), "'Note' alone is still saved")
     check(spokenTimes("at three in the afternoon") == "at 3pm in the afternoon" && spokenTimes("at seven in the evening") == "at 7pm in the evening"
           && spokenTimes("at eleven in the morning") == "at 11am in the morning", "'in the evening' sets the half")
     check(spokenTimes("lunch at three forks") == "lunch at three forks", "'at three forks' is no time")

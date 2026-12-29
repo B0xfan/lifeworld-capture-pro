@@ -24,7 +24,7 @@ struct Pending: Codable {
     var demo = false
     private var current: Pending?
     private var filing: Set<UUID> = []  // recordings being saved now, so a retry never files one twice
-    private var startInFlight = false   // a cancelled start still winding down: a new Talk waits for it
+    private var winding = 0  // starts and cancels still in progress: a new Talk waits, so one recorder never runs twice
 
     private let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     private var pendingDir: URL { docs.appendingPathComponent("Pending") }
@@ -69,14 +69,14 @@ struct Pending: Codable {
     // MARK: talking
 
     func talk() async {
-        guard !demo, !startInFlight, stage != .starting, stage != .listening, stage != .saving else { return }
+        guard !demo, winding == 0, stage != .starting, stage != .listening, stage != .saving else { return }
         guard vaultURL() != nil else { message = VoiceError.noVault.localizedDescription; return }
         let p = Pending(id: UUID(), at: Date(), words: "")
         current = p
         message = nil
         stage = .starting  // asking for the microphone, maybe fetching the language: Cancel works, Stop waits
-        startInFlight = true
-        defer { startInFlight = false }
+        winding += 1
+        defer { winding -= 1 }
         do {
             try FileManager.default.createDirectory(at: pendingDir, withIntermediateDirectories: true)
             try await rec.start(audio: audio(p.id))
@@ -107,6 +107,8 @@ struct Pending: Codable {
         current = nil
         stage = .ready
         UIApplication.shared.isIdleTimerDisabled = false
+        winding += 1
+        defer { winding -= 1 }
         await rec.cancel()
         try? FileManager.default.removeItem(at: audio(p.id))
     }
@@ -152,7 +154,9 @@ struct Pending: Codable {
 
     func retryWaiting() async {
         switch stage { case .ready, .saved: break; default: return }
-        guard !demo, let files = try? FileManager.default.contentsOfDirectory(at: pendingDir, includingPropertiesForKeys: nil) else { return }
+        guard !demo, let files = try? FileManager.default.contentsOfDirectory(at: pendingDir, includingPropertiesForKeys: nil), !files.isEmpty else { return }
+        // The last card closes first: a retry writing the same daily note would make its Undo refuse.
+        if case .saved = stage { stage = .ready }
         for f in files where f.pathExtension == "json" {
             if let p = try? JSONDecoder().decode(Pending.self, from: Data(contentsOf: f)) { await save(p, quiet: true) }
         }
