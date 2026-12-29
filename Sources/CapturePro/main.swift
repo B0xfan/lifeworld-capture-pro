@@ -277,7 +277,7 @@ func selfTest() -> Bool {
             try json.write(to: f, atomically: true, encoding: .utf8)
             return try readSettings(v)
         }
-        for (json, tag) in [("{}", "read-later"), (#"{"read-later":{"tags":["#Articles/","x"]}}"#, "Articles"), (#"{"read-later":{"tags":" , #later"}}"#, "later"),
+        for (json, tag) in [("{}", "read-later"), (##"{"read-later":{"tags":["#Articles/","x"]}}"##, "Articles"), (#"{"read-later":{"tags":" , #later"}}"#, "later"),
                             (#"{"read-later":{"tags":[]}}"#, "read-later"), (#"{"read-later":{"tags":[7," "]}}"#, "read-later"), (#"{"read-later":{"tags":7}}"#, "read-later"), (#"{"read-later":"x"}"#, "read-later")] {
             eq(try lwSettings(json).readLaterTag, tag, "read later: tag from \(json)")
         }
