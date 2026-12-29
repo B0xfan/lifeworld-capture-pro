@@ -93,10 +93,11 @@ func readLaterTag(_ v: Any?) -> String {
     return all.map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "^#|/+$", with: "", options: .regularExpression) }
         .first { !$0.isEmpty } ?? "read-later"
 }
-// Minutes to read at 230 words a minute (LifeWorld's rule), at least 1; no words read, no minutes.
+// Minutes to read at 230 words a minute. Under 200 words gives none, as in LifeWorld: it is more likely a
+// login page, a teaser or a page still loading than a one-minute read.
 func readingMinutes(_ words: Int?) -> Int? {
-    guard let words, words > 0 else { return nil }
-    return max(1, Int((Double(words) / 230).rounded()))
+    guard let words, words >= 200 else { return nil }
+    return Int((Double(words) / 230).rounded())
 }
 
 // The vault LifeWorld is installed in: the open one first, else the most recently used. `obsidianJSON` is

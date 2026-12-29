@@ -266,7 +266,7 @@ func selfTest() -> Bool {
         let rl = try saveCapture(page, note: "Long read", to: .readLater, in: s, project: studio, at: d)
         eq(get(rl), "---\ntype: capture\ncreated: 2026-12-26T10:42\nsource: \"[[Notes that last]]\"\nproject: \"[[Studio]]\"\ntags:\n  - read-later\n---\n\nLong read\n\n> The best tool\n> asks for nothing.\n\nFrom [[Notes that last]]\n", "read later: an inbox note marked to read")
         // LifeWorld's Read later list: reading time, its first tag, and what the menu says
-        for (w, m) in [(nil, nil), (0, nil), (40, 1), (344, 1), (346, 2), (2300, 10)] as [(Int?, Int?)] { check(readingMinutes(w) == m, "read later: \(w ?? -1) words") }
+        for (w, m) in [(nil, nil), (0, nil), (199, nil), (200, 1), (344, 1), (346, 2), (2300, 10)] as [(Int?, Int?)] { check(readingMinutes(w) == m, "read later: \(w ?? -1) words") }
         var long = page; long.words = 1150
         var clip = s; clip.readLaterTag = "to read"
         check(get(try saveCapture(long, note: "Timed read", to: .readLater, in: clip, at: d)).contains("\nminutes: 5\ntags:\n  - to read\n---\n"), "read later: minutes and the changed tag")
