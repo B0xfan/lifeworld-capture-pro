@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		1CD638368D4C117FD505466A /* Vault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26A11BBAB93A609D1D62FD94 /* Vault.swift */; };
 		1FB39CEE1868DD11EE06C657 /* Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08570FA924F9692E99A3F785 /* Actions.swift */; };
+		615A9A1B6F310FC951922CB2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 60D39EE7D96A9CE2EC95EFCD /* Assets.xcassets */; };
 		6B5B8284E313F3901FFD57F4 /* Filing.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA2BF58C6546A90106B324A2 /* Filing.swift */; };
 		830B1B4A3288E70BE901F3A8 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFABA0D041AEF827FA749DC9 /* Recorder.swift */; };
 		9B4A241192E8D98919BE19AA /* SelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F315F40F55EBD9CF9AE351B /* SelfTest.swift */; };
@@ -19,6 +20,7 @@
 /* Begin PBXFileReference section */
 		08570FA924F9692E99A3F785 /* Actions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Actions.swift; sourceTree = "<group>"; };
 		26A11BBAB93A609D1D62FD94 /* Vault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vault.swift; sourceTree = "<group>"; };
+		60D39EE7D96A9CE2EC95EFCD /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7C580DB70B0CBA16D734B980 /* VoiceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceApp.swift; sourceTree = "<group>"; };
 		7F315F40F55EBD9CF9AE351B /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
 		83637AEBA1607C681806C85B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -59,6 +61,7 @@
 		EF979BFE37072675D8D5EA16 /* LifeWorldVoice */ = {
 			isa = PBXGroup;
 			children = (
+				60D39EE7D96A9CE2EC95EFCD /* Assets.xcassets */,
 				FA2BF58C6546A90106B324A2 /* Filing.swift */,
 				83637AEBA1607C681806C85B /* Info.plist */,
 				8B99B45AA324D70F447E849A /* Model.swift */,
@@ -77,6 +80,7 @@
 			buildConfigurationList = 2AF08591D1876FCC6FB54006 /* Build configuration list for PBXNativeTarget "LifeWorldVoice" */;
 			buildPhases = (
 				011C220F0463AA097340ACCA /* Sources */,
+				09A91EF06A39A92E3B755797 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -122,6 +126,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		09A91EF06A39A92E3B755797 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				615A9A1B6F310FC951922CB2 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		011C220F0463AA097340ACCA /* Sources */ = {
