@@ -13,6 +13,7 @@ struct Capture {
     var author: String?     // page author, mail sender, song artist, video channel
     var published: String?  // YYYY-MM-DD
     var seconds: Int?       // video or song position
+    var words: Int?         // the page's article, when the browser let us read it
     var selection = ""
     var embeds: [String] = []  // picture files already in the vault, shown under the line; set by saveCapture
 }
@@ -45,6 +46,9 @@ struct VaultSettings {
     var checkboxTag = ""
     var attachmentFolder = "/"      // Obsidian's "Default location for new attachments": "/", "./", "./sub" or a folder
     func field(_ key: String) -> String { fields[key] ?? key }
+
+    var readLaterTag = "read-later"  // the first of LifeWorld's "Tags that count"
+    var readLaterOn = true         // LifeWorld's Read later part (on unless switched off)
 
     var sourcesDir: String { sourceFolder.isEmpty ? joinPath(inboxFolder, "Sources") : sourceFolder }
     // Always the inbox, not the Video type's folder (often a movie library): you file each video yourself.
@@ -81,6 +85,18 @@ private func json(_ url: URL) throws -> [String: Any]? {
 // A folder as typed -> "a/b": no leading, trailing or doubled slash, no "." or ".." step (LifeWorld's rule).
 private func cleanFolder(_ v: Any?) -> String {
     ((v as? String) ?? "").trimmingCharacters(in: .whitespaces).split(separator: "/").filter { $0 != "." && $0 != ".." }.joined(separator: "/")
+}
+
+// The tag LifeWorld's Read later list looks for first: its "Tags that count" as a list or comma text, without "#" or an end "/".
+func readLaterTag(_ v: Any?) -> String {
+    let all = (v as? [Any])?.compactMap { $0 as? String } ?? (v as? String)?.components(separatedBy: ",") ?? []
+    return all.map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "^#|/+$", with: "", options: .regularExpression) }
+        .first { !$0.isEmpty } ?? "read-later"
+}
+// Minutes to read at 230 words a minute (LifeWorld's rule), at least 1; no words read, no minutes.
+func readingMinutes(_ words: Int?) -> Int? {
+    guard let words, words > 0 else { return nil }
+    return max(1, Int((Double(words) / 230).rounded()))
 }
 
 // The vault LifeWorld is installed in: the open one first, else the most recently used. `obsidianJSON` is
@@ -126,6 +142,9 @@ func readSettings(_ root: URL) throws -> VaultSettings {
         guard let name = t["name"] as? String, let p = t["props"] as? [String: Any] else { continue }
         s.props[name] = p.keys.sorted().compactMap { k in (p[k] as? String).map { (k, $0) } }
     }
+    let rl = (lw?["a4-readlater"] as? [String: Any])?["tags"]
+    s.readLaterTag = readLaterTag(rl)
+    s.readLaterOn = ((lw?["lifeworld"] as? [String: Any])?["parts"] as? [String: Any])?["a4-readlater"] as? Bool != false
     let lwVault = (lw?["lifeworld"] as? [String: Any])?["vault"] as? [String: Any]
     let folders = lwVault?["folders"] as? [String: Any]
     if !cleanFolder(folders?["tasks"]).isEmpty { s.tasksFolder = cleanFolder(folders?["tasks"]) }
@@ -538,7 +557,10 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
             var fm = ["---", "type: capture", "created: \(formatDate(d, "YYYY-MM-DD[T]HH:mm"))"]
             if let source { fm.append("source: \(yaml("[[\(source)]]"))") } else if let l = c.link { fm.append("source_url: \(yaml(l))") }
             if let project { fm.append("project: \(yaml("[[\(project.name)]]"))") }
-            if dest == .readLater { fm += ["tags:", "  - read-later"] }
+            if dest == .readLater {
+                if let m = readingMinutes(c.words) { fm.append("minutes: \(m)") }
+                fm += ["tags:", "  - \(yaml(s.readLaterTag))"]
+            }
             fm.append("---")
             let url = s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md"))
             try write(fm.joined(separator: "\n") + "\n\n" + captureBody(c, note: note, source: source, at: d) + "\n", to: url, in: s.root)

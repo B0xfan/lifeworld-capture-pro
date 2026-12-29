@@ -24,7 +24,7 @@ private func asLiteral(_ s: String) -> String {
     "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
 }
 
-// The page's author, date, site name and video position, read by a page script. Safari and Chrome only run
+// The page's author, date, site name, video position and word count, read by a page script. Safari and Chrome only run
 // it with their "Allow JavaScript from Apple Events" switch on; without it (and always in Dia) this is nil.
 private let pageScript = """
 (function(){function m(s){var e=document.querySelector(s);return e?(e.getAttribute('content')||e.textContent||'').trim():''}
@@ -33,7 +33,10 @@ if(location.hostname.indexOf('youtube.')>=0){var o=document.querySelector('#owne
 var t=document.querySelector('time[datetime]');
 var d=m('meta[property="article:published_time"]')||m('meta[itemprop="datePublished"]')||m('meta[name="date"]')||(t?t.getAttribute('datetime'):'');
 var v=document.querySelector('video');
-return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):''].join('\\t')})()
+// the longest one: a page's teasers can be <article> too, so a short one gives way to <main>
+function n(s){return Math.max.apply(null,[0].concat([].map.call(document.querySelectorAll(s),function(e){return (e.innerText||'').split(/\\s+/).filter(Boolean).length})))}
+var w=n('article');if(w<200)w=Math.max(w,n('main'))||n('body');
+return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):'',w].join('\\t')})()
 """
 
 @MainActor enum Context {
@@ -130,14 +133,16 @@ return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):''].j
                         : "tell application id \(asLiteral(bid)) to execute active tab of front window javascript \(asLiteral(pageScript))"
                     // Dia refuses page scripts without a special start-up switch: skip the try.
                     let meta = bid == "company.thebrowser.dia" ? nil : runScript(js)?.components(separatedBy: "\t")
-                    if let m = meta, m.count == 4 {
+                    if let m = meta, m.count == 5 {
                         if !m[0].isEmpty, !m[0].hasPrefix("http") { c.author = m[0] }
                         c.published = dayOnly(m[1])
                         if !m[2].isEmpty { c.site = m[2] }
                         c.seconds = Int(m[3])
+                        c.words = Int(m[4])
                     }
                     if let yt = youtubeVideo(url) {
                         c.kind = .video
+                        c.words = nil
                         c.link = yt.link
                         c.site = "YouTube"
                         c.title = c.title.replacingOccurrences(of: "^\\(\\d+\\)\\s*", with: "", options: .regularExpression)

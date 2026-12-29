@@ -265,6 +265,26 @@ func selfTest() -> Bool {
         check(get(cbPath).contains("## Tasks\n\n- [ ] Pay rent [[Studio]] #todo 📅 2026-12-30\n"), "task: the checkbox line")
         let rl = try saveCapture(page, note: "Long read", to: .readLater, in: s, project: studio, at: d)
         eq(get(rl), "---\ntype: capture\ncreated: 2026-12-26T10:42\nsource: \"[[Notes that last]]\"\nproject: \"[[Studio]]\"\ntags:\n  - read-later\n---\n\nLong read\n\n> The best tool\n> asks for nothing.\n\nFrom [[Notes that last]]\n", "read later: an inbox note marked to read")
+        // LifeWorld's Read later list: reading time, its first tag, and what the menu says
+        for (w, m) in [(nil, nil), (0, nil), (40, 1), (344, 1), (346, 2), (2300, 10)] as [(Int?, Int?)] { check(readingMinutes(w) == m, "read later: \(w ?? -1) words") }
+        var long = page; long.words = 1150
+        var clip = s; clip.readLaterTag = "to read"
+        check(get(try saveCapture(long, note: "Timed read", to: .readLater, in: clip, at: d)).contains("\nminutes: 5\ntags:\n  - to read\n---\n"), "read later: minutes and the changed tag")
+        check(!get(try saveCapture(long, note: "Timed inbox", to: .inbox, in: s, at: d)).contains("minutes"), "read later: no minutes on a plain inbox note")
+        func lwSettings(_ json: String) throws -> VaultSettings {
+            let v = tmp.appendingPathComponent("RL"), f = v.appendingPathComponent(".obsidian/plugins/lifeworld/data.json")
+            try fm.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try json.write(to: f, atomically: true, encoding: .utf8)
+            return try readSettings(v)
+        }
+        for (json, tag) in [("{}", "read-later"), (#"{"a4-readlater":{"tags":["#Articles/","x"]}}"#, "Articles"), (#"{"a4-readlater":{"tags":" , #later"}}"#, "later"),
+                            (#"{"a4-readlater":{"tags":[]}}"#, "read-later"), (#"{"a4-readlater":{"tags":[7," "]}}"#, "read-later"), (#"{"a4-readlater":{"tags":7}}"#, "read-later"), (#"{"a4-readlater":"x"}"#, "read-later")] {
+            eq(try lwSettings(json).readLaterTag, tag, "read later: tag from \(json)")
+        }
+        check(try lwSettings("{}").readLaterOn && lwSettings(#"{"lifeworld":{"parts":{"a4-readlater":true}}}"#).readLaterOn, "read later: on unless switched off")
+        check(try !lwSettings(#"{"lifeworld":{"parts":{"a4-readlater":false}}}"#).readLaterOn, "read later: switched off")
+        eq(menuItems(.actions, "read").map(\.detail).joined(), "Read later list", "menu: Read later goes to the list")
+        eq(menuItems(.actions, "read", readLaterOn: false).map(\.detail).joined(), "Inbox, marked to read", "menu: Read later with the part off")
         put("Work/Studio lease.md", "# Lease\n\n- first\n")
         try saveCapture(Capture(), note: "Ask [[Lee Park]]", to: .note("Work/Studio lease.md"), in: s, people: ["Lee Park", "Not Linked"], at: d)
         eq(get("Work/Studio lease.md"), "# Lease\n\n- first\n- 10:42  Ask [[Lee Park]]\n", "note: added to the end of a picked note")

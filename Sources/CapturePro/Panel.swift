@@ -30,7 +30,7 @@ import UniformTypeIdentifiers
     var menuQuery: String { note.hasPrefix(menuAnchor) ? String(note.dropFirst(menuAnchor.count)) : "" }
     var items: [MenuItem] {
         guard let menu else { return [] }
-        return menuItems(menu, menuQuery, projects: lists?.projects ?? [], people: lists?.people ?? [], notes: lists?.notes ?? [])
+        return menuItems(menu, menuQuery, projects: lists?.projects ?? [], people: lists?.people ?? [], notes: lists?.notes ?? [], readLaterOn: vault?.readLaterOn ?? true)
     }
 
     func reset(keepWords: Bool) {

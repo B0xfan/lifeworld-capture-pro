@@ -316,7 +316,7 @@ struct MenuItem: Identifiable, Hashable {
 }
 
 // The rows for what's typed after the "/": the actions, or a list to pick from, narrowed by the words.
-func menuItems(_ mode: MenuMode, _ query: String, projects: [ProjectRef] = [], people: [String] = [], notes: [String] = []) -> [MenuItem] {
+func menuItems(_ mode: MenuMode, _ query: String, projects: [ProjectRef] = [], people: [String] = [], notes: [String] = [], readLaterOn: Bool = true) -> [MenuItem] {
     let q = query.trimmingCharacters(in: .whitespaces).lowercased()
     func has(_ s: String) -> Bool { q.isEmpty || s.lowercased().contains(q) }
     switch mode {
@@ -324,7 +324,7 @@ func menuItems(_ mode: MenuMode, _ query: String, projects: [ProjectRef] = [], p
         return [
             MenuItem(icon: "checkmark.square", title: "Save as a task", detail: "sets the day from your words", pick: .dest(.task)),
             MenuItem(icon: "sun.max", title: "Add to today's note", pick: .dest(.today)),
-            MenuItem(icon: "clock", title: "Read later", detail: "Inbox, marked to read", pick: .dest(.readLater)),
+            MenuItem(icon: "clock", title: "Read later", detail: readLaterOn ? "Read later list" : "Inbox, marked to read", pick: .dest(.readLater)),
             MenuItem(icon: "square.grid.2x2", title: "Link a project", pick: .open(.projects)),
             MenuItem(icon: "person", title: "Add a person", pick: .open(.people)),
             MenuItem(icon: "arrow.down.to.line", title: "Change where it goes", pick: .open(.places)),
