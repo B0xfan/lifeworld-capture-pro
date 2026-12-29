@@ -71,7 +71,7 @@ struct MainView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 switch m.stage {
-                case .listening, .saving: ListeningView(rec: m.rec, saving: m.stage == .saving)
+                case .starting, .listening, .saving: ListeningView(rec: m.rec, saving: m.stage == .saving)
                 case .saved(let s): SavedCard(s: s, edit: { editing = s }).padding(.horizontal)
                     Spacer()
                 case .ready: TodayList()
@@ -79,14 +79,14 @@ struct MainView: View {
                 if let msg = m.message { Text(msg).font(.footnote).foregroundStyle(red).multilineTextAlignment(.center).padding(.horizontal) }
                 bottom
             }
-            .navigationTitle(m.stage == .listening || m.stage == .saving ? "" : "Voice")
+            .navigationTitle(m.live ? "" : "Voice")
             .toolbar {
-                if m.stage == .listening || m.stage == .saving {
+                if m.live {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { Task { await m.cancel() } }.disabled(m.stage == .saving) }
                 }
             }
             .safeAreaInset(edge: .top) {
-                if m.stage != .listening && m.stage != .saving {
+                if !m.live {
                     Text("Saving to \(m.vaultName ?? "your vault") · Today").font(.subheadline).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
                 }
@@ -105,18 +105,18 @@ struct MainView: View {
             switch m.stage {
             case .ready: Text("Tap to talk. Also starts from the Action button,\nControl Center or the Lock Screen.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             case .saved: Text("Ready for the next one").font(.footnote).foregroundStyle(.secondary)
-            case .listening, .saving: Text("On this iPhone only").font(.footnote).foregroundStyle(.secondary)
+            case .starting, .listening, .saving: Text("On this iPhone only").font(.footnote).foregroundStyle(.secondary)
             }
             let listening = m.stage == .listening
             Button { Task { if listening { await m.stop() } else { await m.talk() } } } label: {
                 ZStack {
                     Circle().fill(red).frame(width: 92, height: 92).shadow(color: red.opacity(0.4), radius: 11, y: 8)
                     if listening { RoundedRectangle(cornerRadius: 6).fill(.white).frame(width: 30, height: 30) }
-                    else if m.stage == .saving { ProgressView().tint(.white) }
+                    else if m.stage == .saving || m.stage == .starting { ProgressView().tint(.white) }
                     else { Image(systemName: "mic.fill").font(.system(size: 38)).foregroundStyle(.white) }
                 }
             }
-            .disabled(m.stage == .saving)
+            .disabled(m.stage == .saving || m.stage == .starting)
             .accessibilityLabel(listening ? "Stop and save" : "Talk")
         }
         .padding(.bottom, 24).padding(.top, 8)

@@ -3,12 +3,18 @@
 import SwiftUI
 import AppIntents
 
-struct Pending: Codable { var id: UUID; var at: Date; var words: String }
+// A recording waiting to be saved. kind, day and project are set when an Edit's new save failed, so the retry files
+// it the way it was chosen.
+struct Pending: Codable {
+    var id: UUID; var at: Date; var words: String
+    var kind: SaveAs? = nil; var day: String? = nil; var project: String? = nil; var projectName: String? = nil
+}
 
 @MainActor final class VoiceModel: ObservableObject {
     static let shared = VoiceModel()
-    enum Stage: Equatable { case ready, listening, saving, saved(Saved) }
+    enum Stage: Equatable { case ready, starting, listening, saving, saved(Saved) }
     @Published var stage = Stage.ready
+    var live: Bool { [.starting, .listening, .saving].contains(stage) }  // the listening screen is up
     @Published var today: [Saved] = []
     @Published var message: String?
     @Published var vaultName: String?
@@ -17,6 +23,7 @@ struct Pending: Codable { var id: UUID; var at: Date; var words: String }
     let rec = Recorder()
     var demo = false
     private var current: Pending?
+    private var filing: Set<UUID> = []  // recordings being saved now, so a retry never files one twice
 
     private let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     private var pendingDir: URL { docs.appendingPathComponent("Pending") }
@@ -61,24 +68,30 @@ struct Pending: Codable { var id: UUID; var at: Date; var words: String }
     // MARK: talking
 
     func talk() async {
-        guard !demo, stage != .listening, stage != .saving else { return }
+        guard !demo, stage != .starting, stage != .listening, stage != .saving else { return }
         guard vaultURL() != nil else { message = VoiceError.noVault.localizedDescription; return }
         let p = Pending(id: UUID(), at: Date(), words: "")
         current = p
         message = nil
+        stage = .starting  // asking for the microphone, maybe fetching the language: Cancel works, Stop waits
         do {
             try FileManager.default.createDirectory(at: pendingDir, withIntermediateDirectories: true)
-            stage = .listening
             try await rec.start(audio: audio(p.id))
+            // Cancelled while it started: switch the microphone back off.
+            guard current?.id == p.id else { await rec.cancel(); try? FileManager.default.removeItem(at: audio(p.id)); return }
+            stage = .listening
+            UIApplication.shared.isIdleTimerDisabled = true  // the screen locking would stop the recording
+            rec.onStopped = { [weak self] in Task { await self?.stop() } }  // a call, Siri or unplugged headphones
         } catch {
             await rec.cancel()
             try? FileManager.default.removeItem(at: audio(p.id))
-            stage = .ready; message = error.localizedDescription
+            if current?.id == p.id { current = nil; stage = .ready; message = error.localizedDescription }
         }
     }
 
     func stop() async {
         guard var p = current, stage == .listening else { return }
+        UIApplication.shared.isIdleTimerDisabled = false
         stage = .saving
         p.words = await rec.stop()
         current = nil
@@ -87,11 +100,12 @@ struct Pending: Codable { var id: UUID; var at: Date; var words: String }
     }
 
     func cancel() async {
-        guard let p = current else { return }
-        await rec.cancel()
+        guard let p = current, stage == .starting || stage == .listening else { return }
         current = nil
-        try? FileManager.default.removeItem(at: audio(p.id))
         stage = .ready
+        UIApplication.shared.isIdleTimerDisabled = false
+        await rec.cancel()
+        try? FileManager.default.removeItem(at: audio(p.id))
     }
 
     private func audio(_ id: UUID) -> URL { pendingDir.appendingPathComponent("\(id).caf") }
@@ -102,8 +116,16 @@ struct Pending: Codable { var id: UUID; var at: Date; var words: String }
     // Files one recording. The recording is deleted only once the words are in the vault; a failed save keeps
     // it, and it is tried again the next time the app opens.
     private func save(_ p0: Pending, quiet: Bool) async {
+        guard filing.insert(p0.id).inserted else { return }
+        defer { filing.remove(p0.id) }
         var p = p0
-        if p.words.isEmpty, FileManager.default.fileExists(atPath: audio(p.id).path) { p.words = (try? await Recorder.words(from: audio(p.id))) ?? "" }
+        if p.words.isEmpty, FileManager.default.fileExists(atPath: audio(p.id).path) {
+            do { p.words = try await Recorder.words(from: audio(p.id)) } catch {
+                // The words could not be worked out (offline, no language yet): keep the recording for next time.
+                if !quiet { stage = .ready; message = "Not saved yet: \(error.localizedDescription) The recording is kept and tried again." }
+                return
+            }
+        }
         guard !p.words.isEmpty else {
             drop(p.id)
             if !quiet { stage = .ready; message = "No words were heard, so nothing was saved." }
@@ -112,9 +134,11 @@ struct Pending: Codable { var id: UUID; var at: Date; var words: String }
         keep(p)
         let day = formatDate(p.at, "YYYY-MM-DD")
         var (kind, words) = guessKind(p.words, today: day)
-        if kind == .note, words == p.words.trimmingCharacters(in: .whitespacesAndNewlines), let t = await askModelIsTodo(words) { (kind, words) = guessKind(p.words, today: day, todo: t) }
+        if let k = p.kind { (kind, words) = (k, p.words) }
+        else if kind == .note, words == p.words.trimmingCharacters(in: .whitespacesAndNewlines), let t = await askModelIsTodo(words) { (kind, words) = guessKind(p.words, today: day, todo: t) }
         do {
-            let s = try withVault { try file(words, as: kind, in: $0, at: p.at) }
+            let proj = p.project.map { ProjectRef(name: p.projectName ?? $0, path: $0) }
+            let s = try withVault { try file(words, as: kind, day: p.day, project: proj, in: $0, at: p.at) }
             drop(p.id)
             remember(s)
             if !quiet { stage = .saved(s) }
@@ -124,7 +148,8 @@ struct Pending: Codable { var id: UUID; var at: Date; var words: String }
     }
 
     func retryWaiting() async {
-        guard !demo, stage == .ready, let files = try? FileManager.default.contentsOfDirectory(at: pendingDir, includingPropertiesForKeys: nil) else { return }
+        switch stage { case .ready, .saved: break; default: return }
+        guard !demo, let files = try? FileManager.default.contentsOfDirectory(at: pendingDir, includingPropertiesForKeys: nil) else { return }
         for f in files where f.pathExtension == "json" {
             if let p = try? JSONDecoder().decode(Pending.self, from: Data(contentsOf: f)) { await save(p, quiet: true) }
         }
@@ -171,7 +196,7 @@ struct Pending: Codable { var id: UUID; var at: Date; var words: String }
             stage = .saved(f)
         } catch {
             // The old save is already out: keep the words as a waiting capture so they are not lost.
-            keep(Pending(id: UUID(), at: s.at, words: n.words))
+            keep(Pending(id: UUID(), at: s.at, words: n.words, kind: n.kind, day: n.day, project: n.project, projectName: n.projectName))
             today.removeAll { $0.id == s.id }; persist()
             stage = .ready; message = "Not saved yet: \(error.localizedDescription) Your words are kept and tried again."
         }

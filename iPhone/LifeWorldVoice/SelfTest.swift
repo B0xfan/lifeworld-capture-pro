@@ -23,6 +23,11 @@ func selfTest() -> Bool {
     check(guessKind("Note, call mom", today: today) == (.note, "Call mom"), "saying note first chooses note")
     check(spokenTimes("at one point I saw it") == "at one point I saw it", "'at one point' is no time")
     check(firstSentence("One thing. Two things.") == "One thing", "first sentence")
+    check(firstSentence("Call Dr. Smith on Friday. Bring notes.") == "Call Dr. Smith on Friday", "'Dr.' does not end a sentence")
+    check(firstSentence("Friday at 3 p.m. Then lunch.") == "Friday at 3 p.m.", "'p.m.' keeps its dot")
+    check(spokenTimes("at three in the afternoon") == "at 3pm in the afternoon" && spokenTimes("at seven in the evening") == "at 7pm in the evening"
+          && spokenTimes("at eleven in the morning") == "at 11am in the morning", "'in the evening' sets the half")
+    check(spokenTimes("lunch at three forks") == "lunch at three forks", "'at three forks' is no time")
 
     do {
         try fm.createDirectory(at: root.appendingPathComponent(".obsidian"), withIntermediateDirectories: true)
@@ -34,9 +39,40 @@ func selfTest() -> Bool {
         check(task.contains("Ask if the kiln is free."), "task keeps all the words")
         let daily = text("2026-12-29.md") ?? ""
         check(daily.contains("## Quick notes") && daily.contains("- 09:12  Call Ana about the deposit") && daily.contains("→ [[Call Ana about the deposit]]"), "note in Quick notes, linked to the task")
-        check(both.taskPath == "Tasks/Call Ana about the deposit.md" && both.heard == "on Friday at 3pm", "saved record")
+        check(both.heard == "on Friday at 3pm" && both.changes.count == 2, "saved record")
         try undo(both, in: s)
         check(text("Tasks/Call Ana about the deposit.md") == nil && text("2026-12-29.md") == nil, "undo removes the task and the new daily note")
+
+        // With no daily note at all, a task-only save records no change to it, so Undo still works.
+        let lone = try file("Order clay on Friday", as: .task, in: s, at: d)
+        try undo(lone, in: s)
+        check(text("Tasks/Order clay.md") == nil && text("2026-12-29.md") == nil && text("2027-01-01.md") == nil, "undo works when no daily note exists")
+
+        let later = try file("Tomorrow. Call the bank.", as: .both, in: s, at: d)
+        check(text("Tasks/Call the bank.md")?.contains("planned_day: 2026-12-30") == true, "a first sentence of only a day lends it to the next")
+        try undo(later, in: s)
+        let when = try file("Friday at three", as: .task, in: s, at: d)
+        check(when.kind == .note && text("2026-12-29.md")?.contains("Friday at three") == true, "only a day said is saved as a note, not refused")
+        try undo(when, in: s)
+
+        let move = try file("Move Friday meeting to Monday !high", as: .task, day: "2027-01-05", in: s, at: d)
+        let mv = text("Tasks/Move meeting to Monday.md") ?? ""
+        check(mv.contains("planned_day: 2027-01-05") && mv.contains("priority: high"), "a picked day beats a day word left in the name, and the priority stays")
+        try undo(move, in: s)
+        let water = try file("Water plants every day", as: .task, in: s, at: d)
+        check(text("Tasks/Water plants every day.md") != nil, "a repeat gets no 'today' added")
+        try undo(water, in: s)
+
+        var boxes = s; boxes.taskSource = "checkbox"
+        let box = try file("Buy clay tomorrow", as: .task, in: boxes, at: d)
+        check(text("2026-12-30.md")?.contains("- [ ] Buy clay") == true, "checkbox tasks go in that day's daily note")
+        try undo(box, in: boxes)
+        check(text("2026-12-30.md") == nil, "undo takes the checkbox task out")
+
+        // "Both" where the note can't be written: the task is taken back out, so a retry adds no second one.
+        var out = s; out.dailyFormat = "[../../escape]"
+        do { _ = try file("Buy glaze", as: .both, in: out, at: d); check(false, "a failed note is refused") }
+        catch { check(text("Tasks/Buy glaze.md") == nil, "a failed note takes its task back out") }
 
         let start = "# Tuesday\n\n## Quick notes\n- 07:05  earlier\n"
         try start.write(to: root.appendingPathComponent("2026-12-29.md"), atomically: true, encoding: .utf8)

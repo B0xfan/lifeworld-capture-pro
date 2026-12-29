@@ -21,8 +21,8 @@ struct Saved: Codable, Identifiable, Equatable {
     var day: String?         // a day picked in Edit ("YYYY-MM-DD"), else nil
     var project: String?     // project path, without ".md"
     var projectName: String?
-    var changes: [Change] = []
-    var taskPath: String? { kind == .note ? nil : changes.first { $0.before == nil }?.path }
+    var changes: [Change] = []  // only for Undo and Edit right after saving, so not kept in the app's list
+    enum CodingKeys: String, CodingKey { case id, at, words, kind, title, when, heard, day, project, projectName }
 }
 
 enum FilingError: LocalizedError {
@@ -35,28 +35,32 @@ enum FilingError: LocalizedError {
 private let todoWords = "call|phone|text|email|e-mail|mail|buy|order|get|pick up|book|pay|send|remind me|remember to|need to|have to|must|should|don't forget|schedule|fix|finish|check|ask|tell|write|clean|make"
 
 // Spoken times as Capture Pro reads typed ones: "at three" -> "at 3pm". A bare hour 1 to 6 is afternoon, 7 to 11
-// morning, as people say them out loud; a word after it must be a day or a joining word ("at one point" is no time).
+// morning, as people say them out loud, unless "in the morning / afternoon / evening" or "tonight" follows; any other
+// word after it must be a day or a joining word ("at one point", "at three forks" are no time).
 // shortcut: "half past", "quarter to" are not read.
 func spokenTimes(_ s: String) -> String {
     let nums = ["one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12]
     var out = s
-    let re = try! NSRegularExpression(pattern: "\\bat (one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[0-9]{1,2})(?::([0-9]{2}))?( ?o'clock)?(?! ?(?:[0-9]|am|pm|a\\.m\\.|p\\.m\\.|:))\\b(?!\\s+(?!(?:on|today|tomorrow|tonight|and|to|for|mon|tue|wed|thu|fri|sat|sun)[a-z]*\\b)[a-z])", options: .caseInsensitive)
+    let re = try! NSRegularExpression(pattern: "\\bat (one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[0-9]{1,2})(?::([0-9]{2}))?( ?o'clock)?(?! ?(?:[0-9]|am|pm|a\\.m\\.|p\\.m\\.|:))\\b(?:(?=\\s+(in the (?:morning|afternoon|evening)|tonight)\\b)|(?!\\s+(?!(?:on|today|tomorrow|and|to|for|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b)[a-z]))", options: .caseInsensitive)
     for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() {
         let ns = s as NSString
         let w = ns.substring(with: m.range(at: 1)).lowercased()
         guard let h = nums[w] ?? Int(w), (1...12).contains(h) else { continue }
         let mins = m.range(at: 2).location == NSNotFound ? "" : ":" + ns.substring(with: m.range(at: 2))
+        let half = m.range(at: 4).location == NSNotFound ? nil : ns.substring(with: m.range(at: 4)).lowercased()
+        let pm = half.map { !$0.contains("morning") } ?? (h == 12 || h <= 6)
         let r = Range(m.range, in: out)!
-        out.replaceSubrange(r, with: "at \(h)\(mins)\(h == 12 || h <= 6 ? "pm" : "am")")
+        out.replaceSubrange(r, with: "at \(h)\(mins)\(pm ? "pm" : "am")")
     }
     return out
 }
 
-// The first sentence: the task's name.
+// The first sentence: the task's name. "Dr. Smith" does not end one; "3 p.m." keeps its last dot, so it reads as a time.
 func firstSentence(_ s: String) -> String {
     let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let r = t.range(of: "[.!?](\\s|$)", options: .regularExpression) else { return t }
-    return String(t[..<r.lowerBound])
+    guard let r = t.range(of: "(?<!\\b(?:dr|mr|mrs|ms|st|jr|sr|vs))[.!?](\\s|$)", options: [.regularExpression, .caseInsensitive]) else { return t }
+    let first = String(t[..<r.lowerBound])
+    return first.range(of: "\\b[ap]\\.m$", options: [.regularExpression, .caseInsensitive]) != nil ? first + "." : first
 }
 
 // "task ..." or "note ..." said first chooses; else a day, a time or a to-do word makes it both, anything else
@@ -76,52 +80,64 @@ func guessKind(_ words0: String, today: String, todo: Bool? = nil) -> (SaveAs, S
     return (todo == true ? .both : .note, words)
 }
 
-private func dayDate(_ day: String, _ fallback: Date) -> Date {
-    let p = day.prefix(10).split(separator: "-").compactMap { Int($0) }
-    guard p.count == 3 else { return fallback }
-    return Calendar(identifier: .gregorian).date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12)) ?? fallback
-}
-
-private func vaultPath(_ url: URL, _ s: VaultSettings) -> String { url.path.replacingOccurrences(of: s.root.path + "/", with: "") }
-
 // Writes one recording. `day` (from Edit) replaces the day that was heard; no day at all means today.
-func file(_ words0: String, as kind: SaveAs, day: String? = nil, project: ProjectRef? = nil, in s: VaultSettings, at d: Date = Date()) throws -> Saved {
+func file(_ words0: String, as kind0: SaveAs, day: String? = nil, project: ProjectRef? = nil, in s: VaultSettings, at d: Date = Date()) throws -> Saved {
     let words = words0.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !words.isEmpty else { throw TaskError.noWords }
     let today = formatDate(d, "YYYY-MM-DD")
+    var kind = kind0
+    // The task is the first sentence; one that says only when ("Tomorrow. Call the bank.") lends its day to the
+    // next. Words with nothing to do in them are saved as a note, never refused (a refused recording retries forever).
+    var first = firstSentence(words)
+    if kind != .note, understand(spokenTimes(oneLine(first)), today: today).title.isEmpty {
+        let rest = String(words.dropFirst(first.count)).trimmingCharacters(in: CharacterSet(charactersIn: ".!?").union(.whitespacesAndNewlines))
+        if rest.isEmpty { kind = .note } else { first = firstSentence(rest) + " " + first }
+    }
     var saved = Saved(at: d, words: words, kind: kind, title: noteName(firstSentence(words), max: 60), when: "", day: day, project: project?.path, projectName: project?.name)
-    var line = spokenTimes(oneLine(firstSentence(words)))
+    var line = spokenTimes(oneLine(first))
     var r = understand(line, today: today)
-    if let day { line = r.title + " on \(day)" + (r.time.map { " at \($0)" } ?? "") }
+    // A day picked in Edit goes first, so it is read before any day word left in the name ("Move Friday meeting to Monday").
+    if let day { line = "on \(day) " + r.title + (r.time.map { " at \($0)" } ?? "") + (r.priority.map { " !\($0)" } ?? "") }
+    else if r.repeats { }  // shortcut: repeats are not read (as on the Mac), so they go in as said with no day; read them when the Mac does
     else if r.due == nil && r.plannedDay == nil && r.start == nil { line += " today" }
     else { saved.heard = line.replacingOccurrences(of: r.title, with: "", options: .caseInsensitive).trimmingCharacters(in: .whitespaces) }
     r = understand(line, today: today)
 
     // The files this save may change, read first. A checkbox task goes in its day's daily note.
     var paths = [vaultPath(dailyURL(s, d), s)]
-    if kind != .note { paths.append(vaultPath(dailyURL(s, dayDate(r.due ?? r.plannedDay ?? r.start ?? today, d)), s)) }
+    if kind != .note { paths.append(vaultPath(dailyURL(s, dayNoon(r.due ?? r.plannedDay ?? r.start ?? today, d)), s)) }
     var before: [String: String?] = [:]
     for p in paths { before.updateValue(try read(s.root.appendingPathComponent(p)), forKey: p) }
 
     var touched = paths
-    var link = ""
-    if kind != .note {
-        saved.title = r.title
-        saved.when = taskWhen(r, today: today)
-        let path = try saveTask(Capture(), note: line + "\n" + words, source: nil, project: project, in: s, at: d)
-        if before[path] == nil { before.updateValue(nil, forKey: path); touched.append(path) }  // a new task note
-        if s.taskSource == "builtin" || s.taskSource == "tasknotes" { link = " → [[\(((path as NSString).lastPathComponent as NSString).deletingPathExtension)]]" }
-    }
-    if kind != .task {
-        try saveCapture(Capture(), note: words + link, to: .today, in: s, project: kind == .note ? project : nil, at: d)
+    var taskFile: String?
+    do {
+        var link = ""
+        if kind != .note {
+            saved.title = r.title
+            saved.when = taskWhen(r, today: today)
+            let path = try saveTask(Capture(), note: line + "\n" + words, source: nil, project: project, in: s, at: d)
+            taskFile = path
+            if before[path] == nil { before.updateValue(nil, forKey: path); touched.append(path) }  // a new task note
+            if s.taskSource == "builtin" || s.taskSource == "tasknotes" { link = " → [[\(((path as NSString).lastPathComponent as NSString).deletingPathExtension)]]" }
+        }
+        if kind != .task {
+            try saveCapture(Capture(), note: words + link, to: .today, in: s, project: kind == .note ? project : nil, at: d)
+        }
+    } catch {
+        // All or nothing: a task written before the note failed is taken back out, so the retry adds no second one.
+        if let p = taskFile {
+            let url = s.root.appendingPathComponent(p)
+            if let b = before[p] ?? nil { try? write(b, to: url, in: s.root) } else { try? FileManager.default.removeItem(at: url) }
+        }
+        throw error
     }
     for p in Set(touched).sorted() {
-        let after = try read(s.root.appendingPathComponent(p)) ?? ""
         let b = before[p] ?? nil
-        if b != after { saved.changes.append(Change(path: p, before: b, after: after)) }
+        // A daily note that is still missing (a task-only save) is no change; recording it as "" blocked Undo.
+        guard let after = try read(s.root.appendingPathComponent(p)), b != after else { continue }
+        saved.changes.append(Change(path: p, before: b, after: after))
     }
-    // The new task note first, so taskPath finds it.
-    saved.changes.sort { ($0.before == nil ? 0 : 1, $0.path) < ($1.before == nil ? 0 : 1, $1.path) }
     return saved
 }
 

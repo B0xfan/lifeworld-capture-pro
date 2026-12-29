@@ -160,6 +160,13 @@ func understand(_ text: String, today: String) -> TaskWords {
     return finish()
 }
 
+// Noon on a "YYYY-MM-DD" day (the rest of the text is ignored), for finding that day's daily note.
+func dayNoon(_ day: String, _ fallback: Date) -> Date {
+    let p = day.prefix(10).split(separator: "-").compactMap { Int($0) }
+    guard p.count == 3 else { return fallback }
+    return Calendar(identifier: .gregorian).date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12)) ?? fallback
+}
+
 // "Due Fri, Jan 1, 3:00 PM" / "On tomorrow" / "No day": the line beside "Task" in the window.
 func taskWhen(_ r: TaskWords, today: String) -> String {
     func short(_ day: String) -> String {
@@ -224,10 +231,7 @@ func saveTask(_ c: Capture, note: String, source: String?, project: ProjectRef?,
         if !tag.isEmpty { line += tag.hasPrefix("#") ? " \(tag)" : " #\(tag)" }
         let day = (r.due.map { String($0.prefix(10)) } ?? r.plannedDay)
         if let day { line += " \(s.planOnDay ? "⏳" : "📅") \(day)" }
-        var when = d
-        if let p = day?.split(separator: "-").compactMap({ Int($0) }), p.count == 3 {  // that day's daily note
-            when = Calendar(identifier: .gregorian).date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12)) ?? d
-        }
+        let when = day.map { dayNoon($0, d) } ?? d  // that day's daily note
         let quote = body.isEmpty ? "" : "\n" + body.components(separatedBy: "\n").map { $0.isEmpty ? "  >" : "  > \($0)" }.joined(separator: "\n")
         return try addToDaily(s, when, heading: "Tasks", entry: line + quote)
     }

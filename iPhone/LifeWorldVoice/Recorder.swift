@@ -16,6 +16,9 @@ import FoundationModels
     private var results: Task<Void, Never>?
     private var timer: Timer?
     private var file: AVAudioFile?
+    private var broke = false              // the speech engine failed part way: the words come from the file instead
+    private var watching: [NSObjectProtocol] = []
+    var onStopped: (() -> Void)?           // something else took the microphone (a call, Siri, headphones unplugged)
 
     static func transcriber() async throws -> SpeechTranscriber {
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) else { throw VoiceError.language }
@@ -27,7 +30,7 @@ import FoundationModels
     // Starts listening; `audio` is where the recording is kept.
     func start(audio: URL) async throws {
         guard await AVAudioApplication.requestRecordPermission() else { throw VoiceError.microphone }
-        finished = ""; guess = ""; seconds = 0
+        finished = ""; guess = ""; seconds = 0; broke = false
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .spokenAudio)
         try session.setActive(true)
@@ -44,7 +47,7 @@ import FoundationModels
                     if r.isFinal { self?.finished += (self?.finished.isEmpty ?? true ? "" : " ") + w.trimmingCharacters(in: .whitespaces); self?.guess = "" }
                     else { self?.guess = w }
                 }
-            } catch {}
+            } catch { self?.broke = true }
         }
         try await a.start(inputSequence: stream)
 
@@ -58,10 +61,24 @@ import FoundationModels
         engine.prepare()
         try engine.start()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.seconds += 1 } }
+        let nc = NotificationCenter.default
+        let ended: @Sendable (Notification) -> Void = { [weak self] n in
+            if n.name == AVAudioSession.interruptionNotification,
+               (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) != AVAudioSession.InterruptionType.began.rawValue { return }
+            Task { @MainActor in self?.onStopped?() }
+        }
+        watching = [nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main, using: ended),
+                    nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main, using: ended)]
     }
 
-    // Stops and returns all the words.
+    private func unwatch() {
+        for w in watching { NotificationCenter.default.removeObserver(w) }
+        watching = []; onStopped = nil
+    }
+
+    // Stops and returns all the words; "" when the speech engine failed, so they are worked out from the file.
     func stop() async -> String {
+        unwatch()
         timer?.invalidate()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
@@ -70,12 +87,13 @@ import FoundationModels
         try? await analyzer?.finalizeAndFinishThroughEndOfInput()
         await results?.value
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        let words = text
+        let words = broke ? "" : text
         guess = ""
         return words
     }
 
     func cancel() async {
+        unwatch()
         timer?.invalidate()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()

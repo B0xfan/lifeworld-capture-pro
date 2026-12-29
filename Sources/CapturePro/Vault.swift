@@ -371,7 +371,15 @@ func read(_ url: URL) throws -> String? {
 func write(_ s: String, to url: URL, in root: URL) throws { try write(Data(s.utf8), to: url, in: root) }
 func write(_ data: Data, to url: URL, in root: URL) throws {
     // A daily note format or folder setting must never lead out of the vault.
-    guard url.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/") else { throw VaultError.outside(url.lastPathComponent) }
+    // Compared as written, not through the disk: standardizedFileURL drops iOS's "/private" only from paths
+    // that exist, so a new note under a picked folder looked outside it.
+    func parts(_ u: URL) -> [String] {
+        var a: [String] = []
+        for c in u.path.split(separator: "/") where c != "." { if c == ".." { _ = a.popLast() } else { a.append(String(c)) } }
+        return a
+    }
+    let r = parts(root), f = parts(url)
+    guard f.count > r.count, f.starts(with: r) else { throw VaultError.outside(url.lastPathComponent) }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try data.write(to: url, options: .atomic)
 }
@@ -498,8 +506,11 @@ func addToDaily(_ s: VaultSettings, _ d: Date, heading: String, entry: String) t
         text = try read(tpl).map { renderTemplate($0, d, title: formatDate(d, s.dailyFormat)) }
     }
     try write(insertUnderHeading(text ?? "", heading: heading, entry: entry, newestOnTop: s.newestOnTop), to: url, in: s.root)
-    return url.path.replacingOccurrences(of: s.root.path + "/", with: "")
+    return vaultPath(url, s)
 }
+
+// A file's path inside the vault ("Daily/2026-12-29.md").
+func vaultPath(_ url: URL, _ s: VaultSettings) -> String { url.path.replacingOccurrences(of: s.root.path + "/", with: "") }
 
 // A note's body for a capture: your words, the selection as a quote, then where it came from.
 func captureBody(_ c: Capture, note: String, source: String?, at d: Date) -> String {
