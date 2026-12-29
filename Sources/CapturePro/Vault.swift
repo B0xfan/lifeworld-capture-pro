@@ -143,9 +143,9 @@ func readSettings(_ root: URL) throws -> VaultSettings {
         guard let name = t["name"] as? String, let p = t["props"] as? [String: Any] else { continue }
         s.props[name] = p.keys.sorted().compactMap { k in (p[k] as? String).map { (k, $0) } }
     }
-    let rl = (lw?["a4-readlater"] as? [String: Any])?["tags"]
+    let rl = (lw?["read-later"] as? [String: Any])?["tags"]
     s.readLaterTag = readLaterTag(rl)
-    s.readLaterOn = ((lw?["lifeworld"] as? [String: Any])?["parts"] as? [String: Any])?["a4-readlater"] as? Bool != false
+    s.readLaterOn = ((lw?["lifeworld"] as? [String: Any])?["parts"] as? [String: Any])?["read-later"] as? Bool != false
     let lwVault = (lw?["lifeworld"] as? [String: Any])?["vault"] as? [String: Any]
     let folders = lwVault?["folders"] as? [String: Any]
     if !cleanFolder(folders?["tasks"]).isEmpty { s.tasksFolder = cleanFolder(folders?["tasks"]) }

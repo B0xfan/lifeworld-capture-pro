@@ -277,12 +277,12 @@ func selfTest() -> Bool {
             try json.write(to: f, atomically: true, encoding: .utf8)
             return try readSettings(v)
         }
-        for (json, tag) in [("{}", "read-later"), (#"{"a4-readlater":{"tags":["#Articles/","x"]}}"#, "Articles"), (#"{"a4-readlater":{"tags":" , #later"}}"#, "later"),
-                            (#"{"a4-readlater":{"tags":[]}}"#, "read-later"), (#"{"a4-readlater":{"tags":[7," "]}}"#, "read-later"), (#"{"a4-readlater":{"tags":7}}"#, "read-later"), (#"{"a4-readlater":"x"}"#, "read-later")] {
+        for (json, tag) in [("{}", "read-later"), (#"{"read-later":{"tags":["#Articles/","x"]}}"#, "Articles"), (#"{"read-later":{"tags":" , #later"}}"#, "later"),
+                            (#"{"read-later":{"tags":[]}}"#, "read-later"), (#"{"read-later":{"tags":[7," "]}}"#, "read-later"), (#"{"read-later":{"tags":7}}"#, "read-later"), (#"{"read-later":"x"}"#, "read-later")] {
             eq(try lwSettings(json).readLaterTag, tag, "read later: tag from \(json)")
         }
-        check(try lwSettings("{}").readLaterOn && lwSettings(#"{"lifeworld":{"parts":{"a4-readlater":true}}}"#).readLaterOn, "read later: on unless switched off")
-        check(try !lwSettings(#"{"lifeworld":{"parts":{"a4-readlater":false}}}"#).readLaterOn, "read later: switched off")
+        check(try lwSettings("{}").readLaterOn && lwSettings(#"{"lifeworld":{"parts":{"read-later":true}}}"#).readLaterOn, "read later: on unless switched off")
+        check(try !lwSettings(#"{"lifeworld":{"parts":{"read-later":false}}}"#).readLaterOn, "read later: switched off")
         eq(menuItems(.actions, "read").map(\.detail).joined(), "Read later list", "menu: Read later goes to the list")
         eq(menuItems(.actions, "read", readLaterOn: false).map(\.detail).joined(), "Inbox, marked to read", "menu: Read later with the part off")
         put("Work/Studio lease.md", "# Lease\n\n- first\n")
