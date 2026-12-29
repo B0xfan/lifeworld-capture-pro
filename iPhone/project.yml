@@ -1,0 +1,42 @@
+# The iPhone app's Xcode project is made from this file: `cd iPhone && xcodegen` (commit both).
+# Capture Pro's vault code (Vault.swift, Actions.swift) is compiled in unchanged, so both apps file things the same way.
+name: LifeWorldVoice
+options:
+  bundleIdPrefix: com.johnhesch
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: LJZ32VB25F
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  LifeWorldVoice:
+    type: application
+    platform: iOS
+    sources:
+      - LifeWorldVoice
+      - path: ../Sources/CapturePro/Vault.swift
+      - path: ../Sources/CapturePro/Actions.swift
+    info:
+      path: LifeWorldVoice/Info.plist
+      properties:
+        CFBundleDisplayName: LifeWorld Voice
+        NSMicrophoneUsageDescription: Your words are worked out on this iPhone and written into your vault. Nothing is sent anywhere.
+        NSSpeechRecognitionUsageDescription: Your words are worked out on this iPhone. Nothing is sent anywhere.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.johnhesch.lifeworldvoice
+        TARGETED_DEVICE_FAMILY: "1"
+schemes:
+  LifeWorldVoice:
+    build:
+      targets:
+        LifeWorldVoice: all
+    run:
+      config: Debug

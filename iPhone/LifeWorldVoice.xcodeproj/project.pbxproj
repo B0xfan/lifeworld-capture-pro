@@ -1,0 +1,327 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1CD638368D4C117FD505466A /* Vault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26A11BBAB93A609D1D62FD94 /* Vault.swift */; };
+		1FB39CEE1868DD11EE06C657 /* Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08570FA924F9692E99A3F785 /* Actions.swift */; };
+		6B5B8284E313F3901FFD57F4 /* Filing.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA2BF58C6546A90106B324A2 /* Filing.swift */; };
+		830B1B4A3288E70BE901F3A8 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFABA0D041AEF827FA749DC9 /* Recorder.swift */; };
+		9B4A241192E8D98919BE19AA /* SelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F315F40F55EBD9CF9AE351B /* SelfTest.swift */; };
+		E5AF1D49E01D8FC73597FC31 /* Model.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B99B45AA324D70F447E849A /* Model.swift */; };
+		F848E79007C30ED124D76465 /* VoiceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C580DB70B0CBA16D734B980 /* VoiceApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		08570FA924F9692E99A3F785 /* Actions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Actions.swift; sourceTree = "<group>"; };
+		26A11BBAB93A609D1D62FD94 /* Vault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vault.swift; sourceTree = "<group>"; };
+		7C580DB70B0CBA16D734B980 /* VoiceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceApp.swift; sourceTree = "<group>"; };
+		7F315F40F55EBD9CF9AE351B /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
+		83637AEBA1607C681806C85B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		8B99B45AA324D70F447E849A /* Model.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Model.swift; sourceTree = "<group>"; };
+		B527894146DE424F25566B47 /* LifeWorldVoice.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LifeWorldVoice.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DFABA0D041AEF827FA749DC9 /* Recorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recorder.swift; sourceTree = "<group>"; };
+		FA2BF58C6546A90106B324A2 /* Filing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Filing.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		1750817259608B808581A1DF = {
+			isa = PBXGroup;
+			children = (
+				A5F9C8664C2F2B3B7A0C782B /* CapturePro */,
+				EF979BFE37072675D8D5EA16 /* LifeWorldVoice */,
+				2F4CC76BDE18988406BEBEC2 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		2F4CC76BDE18988406BEBEC2 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B527894146DE424F25566B47 /* LifeWorldVoice.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A5F9C8664C2F2B3B7A0C782B /* CapturePro */ = {
+			isa = PBXGroup;
+			children = (
+				08570FA924F9692E99A3F785 /* Actions.swift */,
+				26A11BBAB93A609D1D62FD94 /* Vault.swift */,
+			);
+			name = CapturePro;
+			path = ../Sources/CapturePro;
+			sourceTree = "<group>";
+		};
+		EF979BFE37072675D8D5EA16 /* LifeWorldVoice */ = {
+			isa = PBXGroup;
+			children = (
+				FA2BF58C6546A90106B324A2 /* Filing.swift */,
+				83637AEBA1607C681806C85B /* Info.plist */,
+				8B99B45AA324D70F447E849A /* Model.swift */,
+				DFABA0D041AEF827FA749DC9 /* Recorder.swift */,
+				7F315F40F55EBD9CF9AE351B /* SelfTest.swift */,
+				7C580DB70B0CBA16D734B980 /* VoiceApp.swift */,
+			);
+			path = LifeWorldVoice;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		23BB564B2E0577AD4DFF18F8 /* LifeWorldVoice */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2AF08591D1876FCC6FB54006 /* Build configuration list for PBXNativeTarget "LifeWorldVoice" */;
+			buildPhases = (
+				011C220F0463AA097340ACCA /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LifeWorldVoice;
+			packageProductDependencies = (
+			);
+			productName = LifeWorldVoice;
+			productReference = B527894146DE424F25566B47 /* LifeWorldVoice.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		76813A5712370CD55FC52E99 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					23BB564B2E0577AD4DFF18F8 = {
+						DevelopmentTeam = LJZ32VB25F;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = D423207A9CEF79183445B55F /* Build configuration list for PBXProject "LifeWorldVoice" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 1750817259608B808581A1DF;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 2F4CC76BDE18988406BEBEC2 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				23BB564B2E0577AD4DFF18F8 /* LifeWorldVoice */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		011C220F0463AA097340ACCA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1FB39CEE1868DD11EE06C657 /* Actions.swift in Sources */,
+				6B5B8284E313F3901FFD57F4 /* Filing.swift in Sources */,
+				E5AF1D49E01D8FC73597FC31 /* Model.swift in Sources */,
+				830B1B4A3288E70BE901F3A8 /* Recorder.swift in Sources */,
+				9B4A241192E8D98919BE19AA /* SelfTest.swift in Sources */,
+				1CD638368D4C117FD505466A /* Vault.swift in Sources */,
+				F848E79007C30ED124D76465 /* VoiceApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		0A4585304252DC119C70DB36 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = LifeWorldVoice/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.johnhesch.lifeworldvoice;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		160C65739ACEADC9D342F497 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = LifeWorldVoice/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.johnhesch.lifeworldvoice;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		D0482D5AD32A16E0E45FCB2E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = LJZ32VB25F;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		EC9275207BDE71859D07FD55 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = LJZ32VB25F;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2AF08591D1876FCC6FB54006 /* Build configuration list for PBXNativeTarget "LifeWorldVoice" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				160C65739ACEADC9D342F497 /* Debug */,
+				0A4585304252DC119C70DB36 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D423207A9CEF79183445B55F /* Build configuration list for PBXProject "LifeWorldVoice" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0482D5AD32A16E0E45FCB2E /* Debug */,
+				EC9275207BDE71859D07FD55 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 76813A5712370CD55FC52E99 /* Project object */;
+}

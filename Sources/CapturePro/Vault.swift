@@ -100,6 +100,7 @@ func readingMinutes(_ words: Int?) -> Int? {
     return Int((Double(words) / 230).rounded())
 }
 
+#if os(macOS)  // the iPhone app (LifeWorld Voice) compiles this file too; it has the vault folder you picked
 // The vault LifeWorld is installed in: the open one first, else the most recently used. `obsidianJSON` is
 // Obsidian's own list of vaults (the self-test passes a scratch one).
 func findVault(obsidianJSON: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -114,6 +115,7 @@ func findVault(obsidianJSON: URL = FileManager.default.homeDirectoryForCurrentUs
     }
     return withLW.sorted { ($0.1 ? 1 : 0, $0.2) > ($1.1 ? 1 : 0, $1.2) }.first?.0
 }
+#endif
 
 // Daily notes from the free LifeWorld Capture plugin's own choices when it has them, else Obsidian's Daily
 // notes settings; folders from LifeWorld's Source and Video types. Read only: never writes any settings file.
