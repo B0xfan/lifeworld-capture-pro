@@ -24,6 +24,7 @@ struct Pending: Codable {
     var demo = false
     private var current: Pending?
     private var filing: Set<UUID> = []  // recordings being saved now, so a retry never files one twice
+    private var startInFlight = false   // a cancelled start still winding down: a new Talk waits for it
 
     private let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     private var pendingDir: URL { docs.appendingPathComponent("Pending") }
@@ -68,12 +69,14 @@ struct Pending: Codable {
     // MARK: talking
 
     func talk() async {
-        guard !demo, stage != .starting, stage != .listening, stage != .saving else { return }
+        guard !demo, !startInFlight, stage != .starting, stage != .listening, stage != .saving else { return }
         guard vaultURL() != nil else { message = VoiceError.noVault.localizedDescription; return }
         let p = Pending(id: UUID(), at: Date(), words: "")
         current = p
         message = nil
         stage = .starting  // asking for the microphone, maybe fetching the language: Cancel works, Stop waits
+        startInFlight = true
+        defer { startInFlight = false }
         do {
             try FileManager.default.createDirectory(at: pendingDir, withIntermediateDirectories: true)
             try await rec.start(audio: audio(p.id))

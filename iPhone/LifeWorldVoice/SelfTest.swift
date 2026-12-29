@@ -28,6 +28,7 @@ func selfTest() -> Bool {
     check(spokenTimes("at three in the afternoon") == "at 3pm in the afternoon" && spokenTimes("at seven in the evening") == "at 7pm in the evening"
           && spokenTimes("at eleven in the morning") == "at 11am in the morning", "'in the evening' sets the half")
     check(spokenTimes("lunch at three forks") == "lunch at three forks", "'at three forks' is no time")
+    check(spokenTimes("Call Ana at three about the deposit") == "Call Ana at 3pm about the deposit", "'at three about' is a time")
 
     do {
         try fm.createDirectory(at: root.appendingPathComponent(".obsidian"), withIntermediateDirectories: true)
@@ -62,6 +63,12 @@ func selfTest() -> Bool {
         let water = try file("Water plants every day", as: .task, in: s, at: d)
         check(text("Tasks/Water plants every day.md") != nil, "a repeat gets no 'today' added")
         try undo(water, in: s)
+        let water2 = try file("Water plants every day", as: .task, day: today, in: s, at: d)
+        check(text("Tasks/Water plants every day.md") != nil, "a picked day never goes in a repeat's name")
+        try undo(water2, in: s)
+        let twice = try file("Friday. At three.", as: .task, in: s, at: d)
+        check(twice.kind == .note, "two sentences of only when are saved as a note")
+        try undo(twice, in: s)
 
         var boxes = s; boxes.taskSource = "checkbox"
         let box = try file("Buy clay tomorrow", as: .task, in: boxes, at: d)

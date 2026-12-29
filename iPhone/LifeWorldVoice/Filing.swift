@@ -41,7 +41,7 @@ private let todoWords = "call|phone|text|email|e-mail|mail|buy|order|get|pick up
 func spokenTimes(_ s: String) -> String {
     let nums = ["one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12]
     var out = s
-    let re = try! NSRegularExpression(pattern: "\\bat (one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[0-9]{1,2})(?::([0-9]{2}))?( ?o'clock)?(?! ?(?:[0-9]|am|pm|a\\.m\\.|p\\.m\\.|:))\\b(?:(?=\\s+(in the (?:morning|afternoon|evening)|tonight)\\b)|(?!\\s+(?!(?:on|today|tomorrow|and|to|for|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b)[a-z]))", options: .caseInsensitive)
+    let re = try! NSRegularExpression(pattern: "\\bat (one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[0-9]{1,2})(?::([0-9]{2}))?( ?o'clock)?(?! ?(?:[0-9]|am|pm|a\\.m\\.|p\\.m\\.|:))\\b(?:(?=\\s+(in the (?:morning|afternoon|evening)|tonight)\\b)|(?!\\s+(?!(?:on|today|tomorrow|and|to|for|about|with|this|next|please|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b)[a-z]))", options: .caseInsensitive)
     for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() {
         let ns = s as NSString
         let w = ns.substring(with: m.range(at: 1)).lowercased()
@@ -91,14 +91,15 @@ func file(_ words0: String, as kind0: SaveAs, day: String? = nil, project: Proje
     var first = firstSentence(words)
     if kind != .note, understand(spokenTimes(oneLine(first)), today: today).title.isEmpty {
         let rest = String(words.dropFirst(first.count)).trimmingCharacters(in: CharacterSet(charactersIn: ".!?").union(.whitespacesAndNewlines))
-        if rest.isEmpty { kind = .note } else { first = firstSentence(rest) + " " + first }
+        if !rest.isEmpty { first = firstSentence(rest) + " " + first }
+        if understand(spokenTimes(oneLine(first)), today: today).title.isEmpty { kind = .note }  // "Friday. At three."
     }
     var saved = Saved(at: d, words: words, kind: kind, title: noteName(firstSentence(words), max: 60), when: "", day: day, project: project?.path, projectName: project?.name)
     var line = spokenTimes(oneLine(first))
     var r = understand(line, today: today)
     // A day picked in Edit goes first, so it is read before any day word left in the name ("Move Friday meeting to Monday").
-    if let day { line = "on \(day) " + r.title + (r.time.map { " at \($0)" } ?? "") + (r.priority.map { " !\($0)" } ?? "") }
-    else if r.repeats { }  // shortcut: repeats are not read (as on the Mac), so they go in as said with no day; read them when the Mac does
+    if r.repeats { }  // shortcut: repeats are not read (as on the Mac), so they go in as said with no day; read them when the Mac does
+    else if let day { line = "on \(day) " + r.title + (r.time.map { " at \($0)" } ?? "") + (r.priority.map { " !\($0)" } ?? "") }
     else if r.due == nil && r.plannedDay == nil && r.start == nil { line += " today" }
     else { saved.heard = line.replacingOccurrences(of: r.title, with: "", options: .caseInsensitive).trimmingCharacters(in: .whitespaces) }
     r = understand(line, today: today)
