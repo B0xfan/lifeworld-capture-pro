@@ -218,10 +218,11 @@ struct Pending: Codable {
 // Action button, Control Center and Lock Screen (each can run this through the Shortcuts control), and Siri.
 struct TalkIntent: AppIntent {
     static let title: LocalizedStringResource = "Talk to LifeWorld"
-    static let description = IntentDescription("Starts listening. Stop saves your words to today's page.")
+    static let description = IntentDescription("Starts listening. Run it again (or tap Stop) to save your words to today's page.")
     static let openAppWhenRun = true
     @MainActor func perform() async throws -> some IntentResult {
-        VoiceModel.shared.startRequested = true
+        let m = VoiceModel.shared
+        if m.stage == .listening { await m.stop() } else { m.startRequested = true }  // a second Action button press saves
         return .result()
     }
 }

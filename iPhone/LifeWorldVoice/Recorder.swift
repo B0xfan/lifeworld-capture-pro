@@ -31,10 +31,13 @@ import FoundationModels
     func start(audio: URL) async throws {
         guard await AVAudioApplication.requestRecordPermission() else { throw VoiceError.microphone }
         finished = ""; guess = ""; seconds = 0; broke = false
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .spokenAudio)
-        try session.setActive(true)
-        let t = try await Recorder.transcriber()
+        // .measurement is the mode Apple uses for speech recognition (.spokenAudio is for playing podcasts and books).
+        try await step("audio setup") {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.record, mode: .measurement)
+            try session.setActive(true)
+        }
+        let t = try await step("speech engine") { try await Recorder.transcriber() }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [t]) else { throw VoiceError.language }
         let (stream, cont) = AsyncStream.makeStream(of: AnalyzerInput.self)
         input = cont
@@ -49,17 +52,17 @@ import FoundationModels
                 }
             } catch { self?.broke = true }
         }
-        try await a.start(inputSequence: stream)
+        try await step("speech engine") { try await a.start(inputSequence: stream) }
 
         let mic = engine.inputNode.outputFormat(forBus: 0)
-        file = try AVAudioFile(forWriting: audio, settings: mic.settings)
+        file = try await step("recording file") { try AVAudioFile(forWriting: audio, settings: mic.settings) }
         let convert = Converter(to: format)
         engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: mic) { [file] buf, _ in
             try? file?.write(from: buf)
             if let b = convert.run(buf) { cont.yield(AnalyzerInput(buffer: b)) }
         }
         engine.prepare()
-        try engine.start()
+        try await step("microphone") { try engine.start() }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.seconds += 1 } }
         let nc = NotificationCenter.default
         let ended: @Sendable (Notification) -> Void = { [weak self] n in
@@ -69,6 +72,11 @@ import FoundationModels
         }
         watching = [nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main, using: ended),
                     nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main, using: ended)]
+    }
+
+    // An error that names the step it came from, so a message on the phone says where starting failed.
+    private func step<T>(_ name: String, _ body: () async throws -> T) async throws -> T {
+        do { return try await body() } catch let e as VoiceError { throw e } catch { throw VoiceError.step(name, error) }
     }
 
     private func unwatch() {
@@ -135,12 +143,14 @@ private final class Converter: @unchecked Sendable {
 
 enum VoiceError: LocalizedError {
     case microphone, language, noVault, notVault
+    case step(String, Error)
     var errorDescription: String? {
         switch self {
         case .microphone: return "The microphone is off for LifeWorld Voice. Turn it on in Settings › LifeWorld Voice."
         case .language: return "This iPhone's language can't be worked out on the phone yet."
         case .noVault: return "Choose your vault folder first."
         case .notVault: return "That folder isn't an Obsidian vault (it has no .obsidian folder). Choose the vault's own folder."
+        case .step(let name, let e): return "Couldn't start listening (\(name)): \(e.localizedDescription)"
         }
     }
 }

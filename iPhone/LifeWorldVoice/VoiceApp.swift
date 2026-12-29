@@ -105,7 +105,8 @@ struct MainView: View {
             switch m.stage {
             case .ready: Text("Tap to talk. Also starts from the Action button,\nControl Center or the Lock Screen.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             case .saved: Text("Ready for the next one").font(.footnote).foregroundStyle(.secondary)
-            case .starting, .listening, .saving: Text("On this iPhone only").font(.footnote).foregroundStyle(.secondary)
+            case .listening: Text("Tap Stop or press the Action button again to save").font(.footnote).foregroundStyle(.secondary)
+            case .starting, .saving: Text("On this iPhone only").font(.footnote).foregroundStyle(.secondary)
             }
             let listening = m.stage == .listening
             Button { Task { if listening { await m.stop() } else { await m.talk() } } } label: {
