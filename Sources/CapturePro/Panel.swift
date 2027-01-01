@@ -21,40 +21,40 @@ import UniformTypeIdentifiers
     // The "/" menu, and the @ person and [[ note pickers. Each reads what's typed after it at the end of your words.
     // shortcut: a "/", "@" or "[[" typed in the middle of the text doesn't open it; add cursor tracking if people ask.
     var project: ProjectRef?
-    var people: [String] = []       // picked from the menu; each gets a Person note if it has none
+    var linked: [OwnLink] = []      // notes picked in the @ list; each is made in its type's folder if it isn't there
     var vault: VaultSettings?
     var menu: MenuMode?
     var menuAnchor = ""             // your words up to and including the "/", "@" or "[["
     var trigger = 1                 // how many characters at the end of menuAnchor opened the menu
     var pick = 0                    // the highlighted row
-    var lists: (projects: [ProjectRef], people: [String], notes: [String])?
+    var lists: (projects: [ProjectRef], own: [String: [String]], notes: [String])?  // own: each type's notes, by type name
+    var types: [NoteType] { vault?.atTypes ?? [] }
 
     var menuQuery: String { note.hasPrefix(menuAnchor) ? String(note.dropFirst(menuAnchor.count)) : "" }
     var items: [MenuItem] {
         guard let menu else { return [] }
-        return menuItems(menu, menuQuery, projects: lists?.projects ?? [], people: lists?.people ?? [], notes: lists?.notes ?? [], readLaterOn: vault?.readLaterOn ?? true)
+        return menuItems(menu, menuQuery, projects: lists?.projects ?? [], types: types, own: lists?.own ?? [:], notes: lists?.notes ?? [], readLaterOn: vault?.readLaterOn ?? true)
     }
 
     func reset(keepWords: Bool) {
-        if !keepWords { note = ""; dest = .today; project = nil; people = []; pictures = [] }
+        if !keepWords { note = ""; dest = .today; project = nil; linked = []; pictures = [] }
         menu = nil; lists = nil
     }
 
     func noteChanged() {
         if menu != nil {
             let q = menuQuery
-            // After "@", a space with no one found ends the list unless it reads like a new name ("Steph Ango"), as in
-            // LifeWorld: "Ping @team tomorrow" is just words, so Return starts a new line instead of adding a person.
-            let typed = q.trimmingCharacters(in: .whitespaces).lowercased()
-            let justWords = menuAnchor.hasSuffix("@") && (q.hasPrefix(" ") || (q.contains(" ") && !nameLike(q)
-                && !(lists?.people ?? []).contains { $0.lowercased().contains(typed) }))
+            if menu == .at, q.lowercased().hasPrefix("note/") { load(.links) }
+            // In the @ list, a space with nothing found ends it, as in LifeWorld: "Ping @team tomorrow" is just words,
+            // so Return starts a new line. A new name with spaces is typed after its type: "@Person/Steph Ango".
+            let justWords = (menu == .at || menu == .people) && q.contains(" ") && items.isEmpty
             if !note.hasPrefix(menuAnchor) || q.contains("\n") || q.contains("]]") || (menu == .actions && q.contains(" ")) || justWords { menu = nil }
             pick = 0
             if menu != nil { return }  // a list just closed: the words may end in a new "/", "@" or "[["
         }
         let afterSpace = note.dropLast().last?.isWhitespace ?? true
         if note.hasSuffix("[[") { open(.links, trigger: 2) }
-        else if note.hasSuffix("@"), afterSpace { open(.people, trigger: 1) }  // not inside an email address
+        else if note.hasSuffix("@"), afterSpace { open(.at, trigger: 1) }  // not inside an email address
         else if note.hasSuffix("/"), afterSpace { open(.actions, trigger: 1) }
     }
 
@@ -65,10 +65,10 @@ import UniformTypeIdentifiers
     // Only the list asked for: reading every note of a big vault takes a moment.
     private func load(_ mode: MenuMode) {
         guard let v = vault else { return }
-        var l = lists ?? ([], [], [])
+        var l = lists ?? ([], [:], [])
         switch mode {
         case .projects where l.projects.isEmpty: l.projects = openProjects(v)
-        case .people where l.people.isEmpty: l.people = peopleNames(v)
+        case .people, .at: for t in types where l.own[t.name] == nil { l.own[t.name] = notesIn(t.folder, v) }
         case .places where l.notes.isEmpty, .links where l.notes.isEmpty: l.notes = vaultNotes(v)
         default: break
         }
@@ -87,10 +87,14 @@ import UniformTypeIdentifiers
             load(mode)
             menu = mode; pick = 0; note = menuAnchor
             return
+        case .type(let name):  // "@Person/": the list shows that type's notes
+            if name == "Note" { load(.links) }
+            note = menuAnchor + name + "/"; pick = 0
+            return
         case .dest(let d): dest = d; note = words
         case .project(let p): project = p; note = words
-        case .person(let name):
-            if !people.contains(name) { people.append(name) }
+        case .own(let name, let t):
+            if !linked.contains(OwnLink(name: name, type: t)) { linked.append(OwnLink(name: name, type: t)) }
             note = words + "[[\(name)]] "
         case .link(let path): note = words + "[[\(linkName(path))]] "
         }
@@ -243,7 +247,7 @@ private struct MenuList: View {
                 Text(head).font(.system(size: 11, weight: .semibold)).foregroundStyle(mute).padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
             }
             if items.isEmpty {
-                Text(model.menu == .people ? "Type a name" : model.menu == .links ? "Type a note's name" : "Nothing matches").font(.system(size: 13)).foregroundStyle(mute).padding(10)
+                Text(model.menu == .links || model.menuQuery.lowercased().hasPrefix("note/") ? "Type a note's name" : model.menu == .people || model.menu == .at ? "Type a name" : "Nothing matches").font(.system(size: 13)).foregroundStyle(mute).padding(10)
             }
             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                 Button { model.choose(item) } label: {
@@ -269,6 +273,7 @@ private struct MenuList: View {
         switch model.menu {
         case .projects: return "LINK A PROJECT"
         case .people: return "ADD A PERSON"
+        case .at: return model.menuQuery.contains("/") ? "LINK A NOTE" : "LINK A NOTE · pick a type, or type a name"
         case .links: return "LINK A NOTE"
         case .places: return "WHERE IT GOES · type to find a note"
         default: return nil

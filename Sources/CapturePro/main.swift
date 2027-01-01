@@ -146,8 +146,29 @@ func selfTest() -> Bool {
 
     // The "/" menu rows
     eq(menuItems(.actions, "ta").map(\.title).joined(separator: "|"), "Save as a task", "menu: typing narrows the actions")
-    eq(menuItems(.people, "lee", people: ["Lee Park", "Dana Ortiz"]).map(\.title).joined(separator: "|"), "Lee Park|Add “lee” as a new person", "menu: a person, and adding a new one")
-    eq(menuItems(.people, "lee park", people: ["Lee Park"]).map(\.title).joined(separator: "|"), "Lee Park", "menu: no new-person row for a name already there")
+    let person = NoteType(name: "Person", aliases: ["contact", "people"], folder: "People"), company = NoteType(name: "Company", folder: "Orgs")
+    let ownNotes = ["Person": ["Lee Park", "Steph Ango", "Dana Ortiz"], "Company": ["Obsidian", "Stephens & Co"]]
+    eq(menuItems(.people, "lee", types: [person], own: ownNotes).map(\.title).joined(separator: "|"), "Lee Park|Add “lee” as a new Person", "menu: a person, and adding a new one")
+    eq(menuItems(.people, "lee park", types: [person], own: ownNotes).map(\.title).joined(separator: "|"), "Lee Park", "menu: no new-person row for a name already there")
+    // The @ list, type first as in LifeWorld
+    func at(_ q: String) -> String { atItems(q, types: [person, company], own: ownNotes, notes: ["Work/Obsidian plugins.md", "Studio lease.md"]).map(\.title).joined(separator: "|") }
+    eq(at(""), "Person|Company|Note", "@ list: the types first")
+    eq(atItems("", types: [person, company], own: [:], notes: []).map(\.icon).joined(separator: "|"), "person|building.2|doc.text", "@ list: each type with its icon")
+    eq(at("co"), "Company|Obsidian|Stephens & Co", "@ list: types starting so, then notes with a word starting so")
+    eq(at("steph"), "Steph Ango|Stephens & Co", "@ list: notes of every type found by name")
+    eq(at("steph "), "Steph Ango", "@ list: a space carries on a name")
+    eq(at("people/St"), "Steph Ango|Add “St” as a new Person", "@ list: a type by its other name lists its notes, with a new one")
+    eq(at("Person/Steph Ango"), "Steph Ango", "@ list: no new row for a name already there")
+    eq(at("Person/steph ango "), "Steph Ango", "@ list: a space after a whole name still finds it")
+    eq(at("Person/Mara Lopez"), "Add “Mara Lopez” as a new Person", "@ list: a new full name, spaces and all")
+    eq(at("Company/Acme"), "Add “Acme” as a new Company", "@ list: a new note of another type")
+    eq(at("Note/obsid"), "Obsidian plugins", "@ list: Note finds any note")
+    eq(at("Note/"), "", "@ list: Note waits for a name")
+    eq(at("Goal/x"), "", "@ list: a type it doesn't know closes the list")
+    eq(at("team tomorrow"), "", "@ list: words that find nothing close the list")
+    eq(at(" "), "", "@ list: @ then a space is plain text")
+    eq(at("Person/and then a sentence"), "", "@ list: three spaces in with nothing found closes it")
+    eq(at("zed"), "Add “zed” as a new Person|Add “zed” as a new Company", "@ list: a new word can become a note of any type")
     eq(menuItems(.places, "lease", notes: ["Work/Studio lease.md", "Other.md"]).map(\.title).joined(separator: "|"), "Studio lease", "menu: find a note to send it to")
     eq(menuItems(.projects, "", projects: (1...10).map { ProjectRef(name: "P\($0)", path: "P\($0)") }).count.description, "8", "menu: at most 8 projects")
     MainActor.assumeIsolated {
@@ -167,10 +188,10 @@ func selfTest() -> Bool {
         m.choose(MenuItem(icon: "", title: "", pick: .open(.people)))
         check(m.menu == .people && m.note == "Ask /", "menu: Add a person opens the people list")
         m.note = "Ask /Lee Park"; m.noteChanged()
-        m.choose(MenuItem(icon: "", title: "", pick: .person("Lee Park")))
-        check(m.note == "Ask [[Lee Park]] " && m.people == ["Lee Park"], "menu: a picked person is linked in your words")
+        m.choose(MenuItem(icon: "", title: "", pick: .own("Lee Park", person)))
+        check(m.note == "Ask [[Lee Park]] " && m.linked == [OwnLink(name: "Lee Park", type: person)], "menu: a picked person is linked in your words")
         m.reset(keepWords: false)
-        check(m.note.isEmpty && m.dest == .today && m.people.isEmpty && m.project == nil, "menu: a new capture starts fresh")
+        check(m.note.isEmpty && m.dest == .today && m.linked.isEmpty && m.project == nil, "menu: a new capture starts fresh")
     }
 
     // A scratch vault in a temporary folder
@@ -185,7 +206,7 @@ func selfTest() -> Bool {
     }
     func get(_ path: String) -> String { (try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)) ?? "<missing>" }
     put(".obsidian/daily-notes.json", #"{"folder":"Daily/","format":"MM-DD-YYYY","template":"Templates/Day"}"#)
-    put(".obsidian/plugins/lifeworld/data.json", #"{"lifeworld":{"bullets":{"types":[{"name":"Source","folder":""},{"name":"Video","folder":"Media/Videos","props":{"type":"video"}},{"name":"Person","folder":"People","props":{"type":"person","kind":"contact"}}]}}}"#)
+    put(".obsidian/plugins/lifeworld/data.json", #"{"lifeworld":{"bullets":{"types":[{"name":"Source","where":"folder","folder":""},{"name":"Video","where":"folder","folder":"Media/Videos","props":{"type":"video"}},{"name":"Person","where":"folder","folder":"People","aliases":["contact","people"],"props":{"type":"person","kind":"contact"}},{"name":"Company","where":"folder","folder":"Orgs","props":{"type":"company"}},{"name":"Goal","where":"folder","folder":""},{"name":"Meeting","where":"note"}]}}}"#)
     put(".obsidian/plugins/lifeworld-capture/data.json", #"{"inboxFolder":"01 Inbox","heading":"Quick notes","dailyFolder":""}"#)
     put("Templates/Day.md", "---\ndate: {{date:YYYY-MM-DD}}\n---\n\n## Quick notes\n\n\n\n## WhatsApp\n")
     let other = tmp.appendingPathComponent("Other")
@@ -199,6 +220,8 @@ func selfTest() -> Bool {
     eq(s.dailyFolder + "|" + s.dailyFormat + "|" + s.dailyTemplate, "Daily|MM-DD-YYYY|Templates/Day", "settings: daily notes")
     eq(s.sourcesDir + "|" + s.videosDir + "|" + s.inboxFolder + "|" + s.peopleDir, "01 Inbox/Sources|01 Inbox/Videos|01 Inbox|People", "settings: folders (videos wait in the inbox, whatever the Video type's folder)")
     eq(s.startLines("Source").joined(separator: ","), "type: source", "settings: a type with no properties gets type")
+    eq(s.atTypes.map { "\($0.name):\($0.folder)" }.joined(separator: "|"), "Source:01 Inbox/Sources|Video:Media/Videos|Person:People|Company:Orgs", "settings: the @ list's types (Goal waits for a folder, Meeting stays in its note)")
+    eq(VaultSettings(root: tmp).atTypes.map { "\($0.name):\($0.folder)" }.joined(), "Person:Inbox/People", "settings: with no LifeWorld types, the @ list still has Person")
 
     do {
         try saveCapture(page, note: "Use this", to: .today, in: s, at: d)
@@ -286,10 +309,14 @@ func selfTest() -> Bool {
         eq(menuItems(.actions, "read").map(\.detail).joined(), "Read later list", "menu: Read later goes to the list")
         eq(menuItems(.actions, "read", readLaterOn: false).map(\.detail).joined(), "Inbox, marked to read", "menu: Read later with the part off")
         put("Work/Studio lease.md", "# Lease\n\n- first\n")
-        try saveCapture(Capture(), note: "Ask [[Lee Park]]", to: .note("Work/Studio lease.md"), in: s, people: ["Lee Park", "Not Linked"], at: d)
+        let sPerson = s.atTypes.first { $0.name == "Person" }!, sCompany = s.atTypes.first { $0.name == "Company" }!
+        try saveCapture(Capture(), note: "Ask [[Lee Park]]", to: .note("Work/Studio lease.md"), in: s, linked: [OwnLink(name: "Lee Park", type: sPerson), OwnLink(name: "Not Linked", type: sPerson)], at: d)
         eq(get("Work/Studio lease.md"), "# Lease\n\n- first\n- 10:42  Ask [[Lee Park]]\n", "note: added to the end of a picked note")
         check(fm.fileExists(atPath: root.appendingPathComponent("People/Lee Park.md").path), "person: a picked person gets a Person note")
         check(!fm.fileExists(atPath: root.appendingPathComponent("People/Not Linked.md").path), "person: one taken out of the words gets none")
+        try saveCapture(Capture(), note: "Call [[Acme]] about [[Dana Ortiz]]", to: .inbox, in: s, linked: [OwnLink(name: "Acme", type: sCompany), OwnLink(name: "Dana Ortiz", type: sPerson)], at: d)
+        eq(get("Orgs/Acme.md"), "---\ntype: company\n---\n", "@ list: a new Company is made in its folder with its properties")
+        eq(get("People/Friends/Dana Ortiz.md"), "---\ntype: person\n---\nKnown\n", "@ list: a note already there is left as it was")
         do { try saveCapture(Capture(), note: "x", to: .note("Gone.md"), in: s, at: d); check(false, "note: a missing note refused") }
         catch { check(!fm.fileExists(atPath: root.appendingPathComponent("Gone.md").path), "note: a missing note is not made") }
         try saveCapture(Capture(), note: "Glaze test", to: .today, in: s, project: studio, at: d)
@@ -380,7 +407,7 @@ func selfTest() -> Bool {
         let pc = PanelController(), m = pc.model
         m.capture = Capture(kind: .page, app: "Dia", title: "The Philosophy of Obsidian", link: "https://example.com", selection: String(repeating: "A long quote that fills the box. ", count: 20))
         m.note = "Ask /"; m.noteChanged()
-        m.lists = ([], (1...8).map { "Person \($0)" }, []); m.menu = .people
+        m.vault = s; m.lists = ([], ["Person": (1...8).map { "Person \($0)" }], []); m.menu = .people
         let p = pc.panel
         p.setFrameAutosaveName("")  // the test never moves the window's saved spot
         p.setFrameOrigin(NSPoint(x: 100, y: 100)); p.orderFront(nil)
@@ -398,13 +425,19 @@ func selfTest() -> Bool {
 
         // Typing @ or [[ opens a list; the pick goes into your words as a link.
         let t = CaptureModel()
+        t.vault = s
         t.note = "I listened to a podcast with @"; t.noteChanged()
-        check(t.menu == .people, "pickers: @ after a space opens the person list")
-        t.lists = ([], ["Alexa Gomez", "Steph Ango"], ["Companies/Obsidian.md", "Work/Obsidian plugins.md"])
-        t.note += "steph"; t.noteChanged()
+        check(t.menu == .at, "pickers: @ after a space opens the type list")
+        t.lists = ([], ["Person": ["Alexa Gomez", "Steph Ango"], "Company": [], "Source": [], "Video": []], ["Companies/Obsidian.md", "Work/Obsidian plugins.md"])
+        eq(t.items.map(\.title).joined(separator: "|"), "Source|Video|Person|Company|Note", "pickers: LifeWorld's types, in its order")
+        if let p = t.items.first(where: { $0.title == "Person" }) { t.choose(p) }
+        t.noteChanged()  // the window does this when the words change
+        check(t.note == "I listened to a podcast with @Person/" && t.menu == .at, "pickers: picking a type puts it after the @ and keeps the list open")
+        for ch in "Steph Ango" { t.note.append(ch); t.noteChanged(); if t.menu == nil { break } }
+        check(t.menu == .at, "pickers: the list stays open through the space in a name")
         if let first = t.items.first { t.choose(first) }
         eq(t.note, "I listened to a podcast with [[Steph Ango]] ", "pickers: the person picked goes in as a link")
-        check(t.people == ["Steph Ango"], "pickers: the person picked is linked to the capture")
+        check(t.linked.map(\.name) == ["Steph Ango"], "pickers: the person picked is linked to the capture")
         t.note += "who is the CEO of [["; t.noteChanged()
         check(t.menu != nil, "pickers: [[ opens the note list")
         t.note += "obsid"; t.noteChanged()
@@ -417,8 +450,15 @@ func selfTest() -> Bool {
         check(t.menu == nil, "pickers: @ followed by a space closes the list")
         t.note = "Ping @"; t.noteChanged(); t.note += "team tomorrow"; t.noteChanged()
         check(t.menu == nil, "pickers: words after @ that aren't a name close the list, so Return starts a new line")
+        t.note = "Met @"; t.noteChanged()
+        for ch in "Person/Mara Lopez" { t.note.append(ch); t.noteChanged(); if t.menu == nil { break } }
+        eq(t.items.last?.title ?? "", "Add “Mara Lopez” as a new Person", "pickers: a new two-word name can be added after its type")
+        if let last = t.items.last { t.choose(last) }
+        eq(t.note, "Met [[Mara Lopez]] ", "pickers: the new name goes in as a link")
+        _ = try? saveCapture(Capture(), note: t.note, to: .inbox, in: s, linked: t.linked, at: d)
+        eq(get("People/Mara Lopez.md"), "---\nkind: contact\ntype: person\n---\n", "pickers: the new person gets a note in the Person folder on save")
         t.note = "Met @"; t.noteChanged(); t.note += "Dana Ortiz"; t.noteChanged()
-        eq(t.items.last?.title ?? "", "Add “Dana Ortiz” as a new person", "pickers: a new two-word name can still be added")
+        check(t.menu == nil, "pickers: a new name with no type first is just words (Return starts a new line)")
         t.note = "Met @"; t.noteChanged(); t.note += "steph ango"; t.noteChanged()
         eq(t.items.first?.title ?? "", "Steph Ango", "pickers: a known person typed in small letters with a space is still found")
         t.note = "See [["; t.noteChanged(); t.note += "Brand new"; t.noteChanged()
@@ -453,12 +493,19 @@ func selfTest() -> Bool {
     // The "/" menu: the actions, a project list, a person being added, a note being found, and a task picked.
     let bg = Color(red: 0.42, green: 0.56, blue: 0.66)
     let mail = samples[2].1
+    let demo: VaultSettings = {
+        var v = VaultSettings(root: FileManager.default.temporaryDirectory.appendingPathComponent("capturepro-render-none"))
+        v.noteTypes = ["Person", "Company", "Project", "Place", "Topic"].map { NoteType(name: $0, folder: $0 + "s") }
+        return v
+    }()
     let menus: [(String, (CaptureModel) -> Void)] = [
         ("actions", { $0.note = "Call Dana friday 3pm about the lease /"; $0.noteChanged() }),
         ("projects", { $0.note = "Glaze order /"; $0.noteChanged(); $0.lists = ([ProjectRef(name: "Home", path: "P/Home"), ProjectRef(name: "Spring show", path: "P/Spring show"), ProjectRef(name: "Studio lease", path: "P/Studio lease")], [], []); $0.menu = .projects; $0.pick = 1 }),
-        ("people", { $0.note = "Ask /"; $0.noteChanged(); $0.lists = ([], ["Lee Park", "Maya Chen"], []); $0.menu = .people; $0.note = "Ask /lee" }),
+        ("people", { $0.vault = demo; $0.note = "Ask /"; $0.noteChanged(); $0.lists = ([], ["Person": ["Lee Park", "Maya Chen"]], []); $0.menu = .people; $0.note = "Ask /lee" }),
         ("places", { $0.note = "Lease notes /"; $0.noteChanged(); $0.lists = ([], [], ["Work/Studio lease.md", "Work/Lease renewal 2027.md"]); $0.menu = .places; $0.note = "Lease notes /lease" }),
-        ("mention", { $0.note = "Podcast with @"; $0.noteChanged(); $0.lists = ([], ["Lee Park", "Maya Chen", "Steph Ango"], []); $0.note += "st"; $0.noteChanged() }),
+        ("mention", { $0.vault = demo; $0.note = "Podcast with @"; $0.noteChanged() }),
+        ("mention-person", { $0.vault = demo; $0.note = "Podcast with @"; $0.noteChanged(); $0.lists = ([], ["Person": ["Lee Park", "Maya Chen", "Steph Ango", "Stella Reyes"]], []); $0.note += "Person/St"; $0.noteChanged() }),
+        ("mention-new", { $0.vault = demo; $0.note = "Podcast with @"; $0.noteChanged(); $0.lists = ([], ["Person": ["Lee Park", "Steph Ango"]], []); $0.note += "Person/Mara Lopez"; $0.noteChanged() }),
         ("link", { $0.note = "Podcast with [[Steph Ango]] who is the CEO of [["; $0.noteChanged(); $0.lists = ([], [], ["Companies/Obsidian.md", "Work/Obsidian plugins.md"]); $0.note += "Obsid"; $0.noteChanged() }),
         ("task", { $0.note = "Call Dana friday 3pm about the lease"; $0.dest = .task; $0.project = ProjectRef(name: "Studio lease", path: "P/Studio lease") }),
     ]

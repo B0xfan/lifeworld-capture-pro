@@ -18,6 +18,11 @@ struct Capture {
     var embeds: [String] = []  // picture files already in the vault, shown under the line; set by saveCapture
 }
 
+// A LifeWorld type whose notes live in a folder (Person, Project, Place…): what the @ list offers.
+struct NoteType: Hashable { var name: String; var aliases: [String] = []; var folder: String }
+// A note picked in the @ list: made in its type's folder on save if it isn't there yet.
+struct OwnLink: Hashable { var name: String; var type: NoteType }
+
 // A picture added to a capture: its bytes and file extension ("png", "jpg").
 struct Picture: Equatable { var data: Data; var ext: String }
 
@@ -54,6 +59,12 @@ struct VaultSettings {
     // Always the inbox, not the Video type's folder (often a movie library): you file each video yourself.
     var videosDir: String { joinPath(inboxFolder, "Videos") }
     var peopleDir: String { personFolder.isEmpty ? joinPath(inboxFolder, "People") : personFolder }
+    var noteTypes: [NoteType] = []  // LifeWorld's types that make a note in a folder, in its settings order
+    // The @ list's types: Person always among them, since captured authors get Person notes anyway.
+    var atTypes: [NoteType] {
+        noteTypes.contains { $0.name.lowercased() == "person" } ? noteTypes
+            : noteTypes + [NoteType(name: "Person", aliases: ["contact", "people"], folder: peopleDir)]
+    }
     // The frontmatter lines a new note of this type starts with ("type: person" when LifeWorld gives none).
     func startLines(_ type: String) -> [String] {
         let p = props[type] ?? []
@@ -140,8 +151,13 @@ func readSettings(_ root: URL) throws -> VaultSettings {
     s.sourceFolder = folder("Source")
     s.personFolder = folder("Person")
     for t in types {
-        guard let name = t["name"] as? String, let p = t["props"] as? [String: Any] else { continue }
-        s.props[name] = p.keys.sorted().compactMap { k in (p[k] as? String).map { (k, $0) } }
+        guard let name = t["name"] as? String else { continue }
+        if let p = t["props"] as? [String: Any] { s.props[name] = p.keys.sorted().compactMap { k in (p[k] as? String).map { (k, $0) } } }
+        // A type with no folder yet: Person and Source have Capture Pro's own; LifeWorld asks for the others, so they wait.
+        guard (t["where"] as? String) == "folder", !s.noteTypes.contains(where: { $0.name.lowercased() == name.lowercased() }) else { continue }
+        let f = cleanFolder(t["folder"]), low = name.lowercased()
+        let dir = !f.isEmpty ? f : low == "person" ? s.peopleDir : low == "source" ? s.sourcesDir : ""
+        if !dir.isEmpty { s.noteTypes.append(NoteType(name: name, aliases: (t["aliases"] as? [Any])?.compactMap { $0 as? String } ?? [], folder: dir)) }
     }
     let rl = (lw?["read-later"] as? [String: Any])?["tags"]
     s.readLaterTag = readLaterTag(rl)
@@ -430,9 +446,13 @@ func sourceNote(_ c: Capture, in s: VaultSettings, at d: Date) throws -> String?
 // The author's Person note: found by name or alias (any case) in LifeWorld's Person folder or below,
 // else made there with the Person type's starting properties, as LifeWorld's @ links do. Returns its name.
 func personNote(_ who: String, in s: VaultSettings) throws -> String? {
+    try ownNote(who, NoteType(name: "Person", folder: s.peopleDir), in: s)
+}
+// A note of a type, the same way: found in the type's folder or below, else made there with its starting properties.
+func ownNote(_ who: String, _ t: NoteType, in s: VaultSettings) throws -> String? {
     let name = noteName(who)
     guard !name.isEmpty else { return nil }
-    let dir = s.root.appendingPathComponent(s.peopleDir)
+    let dir = s.root.appendingPathComponent(t.folder)
     let want = name.lowercased()
     if let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.compactMap({ $0 as? URL }).filter({ $0.pathExtension == "md" }) {
         if let f = files.first(where: { $0.deletingPathExtension().lastPathComponent.lowercased() == want }) { return f.deletingPathExtension().lastPathComponent }
@@ -444,7 +464,7 @@ func personNote(_ who: String, in s: VaultSettings) throws -> String? {
     let url = dir.appendingPathComponent(name + ".md")
     // Missed by the search (a linked folder, say) but there: link to it, never write over it.
     if FileManager.default.fileExists(atPath: url.path) { return name }
-    try write((["---"] + s.startLines("Person") + ["---"]).joined(separator: "\n") + "\n", to: url, in: s.root)
+    try write((["---"] + s.startLines(t.name) + ["---"]).joined(separator: "\n") + "\n", to: url, in: s.root)
     return name
 }
 // A note's aliases: "aliases: [A, B]", "aliases: A, B" or a "- A" list under it (Obsidian's forms).
@@ -510,9 +530,9 @@ func captureBody(_ c: Capture, note: String, source: String?, at d: Date) -> Str
 }
 
 // Writes one capture and returns the vault path of the note it went into. `project` is linked from it;
-// each of `people` your words link to gets a Person note when there isn't one.
+// each note picked in the @ list that your words still link to is made in its type's folder when it isn't there.
 @discardableResult
-func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultSettings, project: ProjectRef? = nil, people: [String] = [], pictures: [Picture] = [], at d: Date = Date()) throws -> String {
+func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultSettings, project: ProjectRef? = nil, linked: [OwnLink] = [], pictures: [Picture] = [], at d: Date = Date()) throws -> String {
     // What other apps give is one line each (a page title can hold a line break); only the selection keeps its lines.
     var c = c0
     c.app = oneLine(c.app); c.title = oneLine(c.title)
@@ -534,7 +554,7 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
     c.embeds = picURLs.map(\.lastPathComponent)
     func finish() throws -> String {
         let source = try sourceNote(c, in: s, at: d)
-        for p in people where note.contains("[[\(p)]]") { _ = try personNote(p, in: s) }
+        for p in linked where note.contains("[[\(p.name)]]") { _ = try ownNote(p.name, p.type, in: s) }
         let line = { dailyEntry(c, note: project.map { "\(note.trimmingCharacters(in: .whitespacesAndNewlines)) [[\($0.name)]]" } ?? note, source: source, at: d) }
         switch dest {
         case .today:

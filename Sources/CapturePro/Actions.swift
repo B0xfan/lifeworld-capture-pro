@@ -283,9 +283,10 @@ func openProjects(_ s: VaultSettings) -> [ProjectRef] {
     return out.sorted { ($0.1 ? 0 : 1, $0.0.name.lowercased()) < ($1.1 ? 0 : 1, $1.0.name.lowercased()) }.map(\.0)
 }
 
-// Everyone in LifeWorld's Person folder and below, A to Z.
-func peopleNames(_ s: VaultSettings) -> [String] {
-    let dir = s.root.appendingPathComponent(s.peopleDir)
+// The notes in a type's folder and below, A to Z.
+// shortcut: names only, not aliases (that means reading every note); read them if people ask.
+func notesIn(_ folder: String, _ s: VaultSettings) -> [String] {
+    let dir = s.root.appendingPathComponent(folder)
     let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])?.compactMap { $0 as? URL } ?? []
     return Set(files.filter { $0.pathExtension == "md" }.map { $0.deletingPathExtension().lastPathComponent })
         .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
@@ -301,10 +302,10 @@ func vaultNotes(_ s: VaultSettings) -> [String] {
 
 // MARK: the menu itself
 
-enum MenuMode { case actions, projects, people, places, links }
+enum MenuMode { case actions, projects, people, at, places, links }
 
 enum MenuPick: Hashable {
-    case dest(Destination), open(MenuMode), project(ProjectRef), person(String), link(String)
+    case dest(Destination), open(MenuMode), project(ProjectRef), type(String), own(String, NoteType), link(String)
 }
 
 struct MenuItem: Identifiable, Hashable {
@@ -316,7 +317,7 @@ struct MenuItem: Identifiable, Hashable {
 }
 
 // The rows for what's typed after the "/": the actions, or a list to pick from, narrowed by the words.
-func menuItems(_ mode: MenuMode, _ query: String, projects: [ProjectRef] = [], people: [String] = [], notes: [String] = [], readLaterOn: Bool = true) -> [MenuItem] {
+func menuItems(_ mode: MenuMode, _ query: String, projects: [ProjectRef] = [], types: [NoteType] = [], own: [String: [String]] = [:], notes: [String] = [], readLaterOn: Bool = true) -> [MenuItem] {
     let q = query.trimmingCharacters(in: .whitespaces).lowercased()
     func has(_ s: String) -> Bool { q.isEmpty || s.lowercased().contains(q) }
     switch mode {
@@ -331,13 +332,10 @@ func menuItems(_ mode: MenuMode, _ query: String, projects: [ProjectRef] = [], p
         ].filter { has($0.title) }
     case .projects:
         return projects.filter { has($0.name) }.prefix(8).map { MenuItem(icon: "square.grid.2x2", title: $0.name, pick: .project($0)) }
-    case .people:
-        var out = people.filter { has($0) }.prefix(8).map { MenuItem(icon: "person", title: $0, pick: .person($0)) }
-        let typed = noteName(query)
-        if !typed.isEmpty, !people.contains(where: { $0.lowercased() == typed.lowercased() }) {
-            out.append(MenuItem(icon: "plus", title: "Add “\(typed)” as a new person", pick: .person(typed)))
-        }
-        return out
+    case .people:  // "Add a person" in the "/" menu: the @ list with Person already picked
+        return atItems("person/\(query)", types: types, own: own, notes: notes)
+    case .at:
+        return atItems(query, types: types, own: own, notes: notes)
     case .places:
         let fixed: [Destination] = [.today, .inbox, .task, .readLater]
         let places = fixed.filter { has($0.label) }.map { MenuItem(icon: $0.icon, title: $0.label, pick: .dest($0)) }
@@ -357,11 +355,67 @@ func menuItems(_ mode: MenuMode, _ query: String, projects: [ProjectRef] = [], p
     }
 }
 
-// Reads like a new person's name ("Steph Ango"), as LifeWorld's @ list decides: up to 4 words, each with a capital.
-func nameLike(_ q: String) -> Bool {
-    guard q.range(of: #"\s$|\s\s|[.,;:!?]$"#, options: .regularExpression) == nil else { return false }
-    let words = q.trimmingCharacters(in: .whitespaces).split(separator: " ")
-    return !words.isEmpty && words.count <= 4 && words.allSatisfy { $0.first?.isUppercase == true }
+// The @ list, as LifeWorld's: "" lists the types; "pe" the types starting so, then the notes of every type;
+// "Person/st" that type's notes, with "Add “St” as a new Person" when none is called that; "Note/" any note.
+// No rows closes the list: the @ was just text ("Ping @team tomorrow").
+func atItems(_ query: String, types: [NoteType], own: [String: [String]], notes: [String]) -> [MenuItem] {
+    if query.hasPrefix(" ") { return [] }  // "@ " is plain text
+    let low = { (s: String) in s.trimmingCharacters(in: .whitespaces).lowercased() }
+    func add(_ name: String, _ t: NoteType) -> MenuItem { MenuItem(icon: "plus", title: "Add “\(name)” as a new \(t.name)", pick: .own(name, t)) }
+    if let slash = query.firstIndex(of: "/") {
+        let picked = low(String(query[..<slash])), q = String(query[query.index(after: slash)...]), name = noteName(q)
+        let lost = q.filter { $0 == " " }.count >= 3  // three spaces in with nothing found: a sentence, not a name
+        if picked == "note" {
+            guard !low(q).isEmpty else { return [] }
+            let hits = found(notes, low(q), name: linkName)
+            return hits.isEmpty && lost ? [] : hits.prefix(8).map { MenuItem(icon: "doc.text", title: linkName($0), detail: ($0 as NSString).deletingLastPathComponent, pick: .link($0)) }
+        }
+        guard let t = types.first(where: { ([$0.name] + $0.aliases).contains { low($0) == picked } }) else { return [] }
+        let hits = found(own[t.name] ?? [], low(q)) { $0 }  // trimmed: a space after a whole name still finds it
+        if hits.isEmpty && lost { return [] }
+        var out = hits.prefix(7).map { MenuItem(icon: typeIcon(t), title: $0, pick: .own($0, t)) }
+        if !name.isEmpty, !hits.contains(where: { $0.lowercased() == name.lowercased() }) { out.append(add(name, t)) }
+        return out
+    }
+    let q = query.lowercased()
+    let typeRows = (types + [NoteType(name: "Note", folder: "")]).filter { ([$0.name] + $0.aliases).contains { $0.lowercased().hasPrefix(q) } }
+        .map { MenuItem(icon: typeIcon($0), title: $0.name, detail: "›", pick: .type($0.name)) }
+    if q.isEmpty { return typeRows }
+    // Not trimmed, as in LifeWorld: "steph " finds "Steph Ango" but not "Steph", so a space after a whole name ends the list.
+    let hits = found(types.flatMap { t in (own[t.name] ?? []).map { (name: $0, type: t) } }, q) { $0.name }
+    if hits.isEmpty && q.contains(" ") { return [] }
+    let exact = hits.filter { $0.name.lowercased() == low(q) }
+    let rows = (exact + hits.filter { $0.name.lowercased() != low(q) }).map { MenuItem(icon: typeIcon($0.type), title: $0.name, detail: $0.type.name, pick: .own($0.name, $0.type)) }
+    let name = noteName(query)
+    let adds = hits.isEmpty && typeRows.isEmpty && !name.isEmpty ? types.map { add(name, $0) } : []
+    return Array((typeRows + rows + adds).prefix(8))
+}
+
+// What's typed found as LifeWorld finds notes: a word of the name starts with it ("plan the" finds "Plan the garden"),
+// names that start with it first, then A to Z. `q` is in small letters.
+func found<T>(_ items: [T], _ q: String, name: (T) -> String) -> [T] {
+    func starts(_ n: String) -> Bool {
+        let s = n.lowercased()
+        if s.hasPrefix(q) { return true }
+        var from = s.startIndex
+        while let r = s.range(of: #"[\s.-]+"#, options: .regularExpression, range: from..<s.endIndex) {
+            if s[r.upperBound...].hasPrefix(q) { return true }
+            from = r.upperBound
+        }
+        return false
+    }
+    let first = { (x: T) in name(x).lowercased().hasPrefix(q) ? 0 : 1 }
+    return items.filter { starts(name($0)) }.sorted {
+        first($0) != first($1) ? first($0) < first($1) : name($0).localizedCaseInsensitiveCompare(name($1)) == .orderedAscending
+    }
+}
+
+// A type's icon, as LifeWorld picks it from the type's name or other names; a bookmark for any other type.
+func typeIcon(_ t: NoteType) -> String {
+    let icons = ["person": "person", "project": "folder", "goal": "target", "habit": "repeat", "topic": "number", "video": "film", "movie": "film",
+                 "source": "book", "company": "building.2", "place": "mappin.and.ellipse", "location": "mappin.and.ellipse", "note": "doc.text"]
+    for n in [t.name] + t.aliases { if let i = icons[n.lowercased().replacingOccurrences(of: "[-_ ]", with: "", options: .regularExpression)] { return i } }
+    return "bookmark"
 }
 
 // A note's name as a [[link]] writes it: no folder, no ".md".

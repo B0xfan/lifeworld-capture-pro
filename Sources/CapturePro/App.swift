@@ -127,7 +127,7 @@ import Carbon.HIToolbox
         let m = panel.model
         guard let root = findVault() else { lastSaveFailed = true; m.message = VaultError.noVault.localizedDescription; return }
         do {
-            try saveCapture(m.capture, note: m.note, to: m.dest, in: readSettings(root), project: m.project, people: m.people, pictures: m.pictures)
+            try saveCapture(m.capture, note: m.note, to: m.dest, in: readSettings(root), project: m.project, linked: m.linked, pictures: m.pictures)
             lastSaveFailed = false
             panel.close()
         } catch {
