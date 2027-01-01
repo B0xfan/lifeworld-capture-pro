@@ -418,7 +418,7 @@ func frontmatterValue(_ text0: String, _ key: String) -> String? {
 // The page's or video's own note, made once: found by name when its link matches, else made with
 // LifeWorld's type property. A different page with the same title gets "Title (Site)", then a number.
 // Returns the note's name for the [[link]].
-func sourceNote(_ c: Capture, in s: VaultSettings, at d: Date) throws -> String? {
+func sourceNote(_ c: Capture, in s: VaultSettings, at d: Date, notes: () -> [String]) throws -> String? {
     guard (c.kind == .page || c.kind == .video), let link = c.link else { return nil }
     let dir = c.kind == .video ? s.videosDir : s.sourcesDir
     let base = noteName(c.title.isEmpty ? (c.site ?? link) : c.title)
@@ -430,7 +430,8 @@ func sourceNote(_ c: Capture, in s: VaultSettings, at d: Date) throws -> String?
         let url = s.root.appendingPathComponent(joinPath(dir, name + ".md"))
         guard let existing = try read(url) else {
             var fm = ["---"] + s.startLines(c.kind == .video ? "Video" : "Source") + ["link: \(yaml(link))"]
-            if let a = c.author, !a.isEmpty { fm.append("author: \(yaml(try personNote(a, in: s).map { wikiLink($0, shown: linkName($0), names: vaultNotes(s).map(linkName)) } ?? a))") }
+            // With this note counted: a page called "Paul Graham" by Paul Graham links to the person, not to itself.
+            if let a = c.author, !a.isEmpty { fm.append("author: \(yaml(try personNote(a, in: s).map { wikiLink($0, shown: linkName($0), notes: notes() + [joinPath(dir, name + ".md")]) } ?? a))") }
             if let site = c.site, !site.isEmpty { fm.append("site: \(yaml(site))") }
             if let p = c.published { fm.append("published: \(p)") }
             fm.append("captured: \(formatDate(d, "YYYY-MM-DD"))")
@@ -457,7 +458,9 @@ func ownNote(_ who: String, _ t: NoteType, in s: VaultSettings) throws -> String
     // As picked too: a note called "Acme Inc." is found, though a new note's name would drop the end period.
     let wants = Set([name, who.trimmingCharacters(in: .whitespaces)].map { $0.lowercased() })
     // Paths inside the type's folder as the search gives them ("Friends/Dana Ortiz.md"), kept as the vault names them.
-    if let found = FileManager.default.enumerator(atPath: dir.path)?.compactMap({ $0 as? String }).filter({ $0.hasSuffix(".md") }) {
+    // Least nested first: "Topics/Obsidian" before "Topics/Old/Obsidian".
+    if let found = FileManager.default.enumerator(atPath: dir.path)?.compactMap({ $0 as? String }).filter({ $0.hasSuffix(".md") })
+        .sorted(by: { $0.filter { $0 == "/" }.count < $1.filter { $0 == "/" }.count }) {
         func rel(_ f: String) -> String { ((t.folder as NSString).appendingPathComponent(f) as NSString).deletingPathExtension }
         if let f = found.first(where: { wants.contains(linkName($0).lowercased()) }) { return rel(f) }
         for f in found {
@@ -472,11 +475,17 @@ func ownNote(_ who: String, _ t: NoteType, in s: VaultSettings) throws -> String
     return path
 }
 // A [[link]] to the note at `path` (no ".md"), as Obsidian writes one: the name alone, or the folder too when
-// another note in `names` has that name (a Company and a Topic both called "Obsidian"); "|shown" when the words differ.
-func wikiLink(_ path: String, shown: String, names: [String]) -> String {
+// another of `notes` (vault paths with ".md") has that name (a Company and a Topic both called "Obsidian");
+// "|shown" when the words differ. Asked as "another path", so a note the list missed (a linked folder) still counts.
+func wikiLink(_ path: String, shown: String, notes: [String]) -> String {
     let name = (path as NSString).lastPathComponent
-    let target = names.filter { $0.caseInsensitiveCompare(name) == .orderedSame }.count > 1 ? path : name
+    let shared = notes.contains { linkName($0).caseInsensitiveCompare(name) == .orderedSame && $0.caseInsensitiveCompare(path + ".md") != .orderedSame }
+    let target = shared && !path.contains(where: { "#|^".contains($0) }) ? path : name  // "C# notes/…" would read as a heading
     return target == shown ? "[[\(shown)]]" : "[[\(target)|\(shown)]]"
+}
+// The words a line shows, links as read: "Call [[Orgs/Acme|Acme]]" is "Call [[Acme]]", for a file name made from it.
+func shownText(_ line: String) -> String {
+    line.replacingOccurrences(of: #"\[\[[^\]|]*\|([^\]]*)\]\]"#, with: "[[$1]]", options: .regularExpression)
 }
 // A note's aliases: "aliases: [A, B]", "aliases: A, B" or a "- A" list under it (Obsidian's forms).
 func aliases(_ text0: String) -> [String] {
@@ -563,14 +572,28 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
     }
     let picURLs = try savePictures(pictures, noteFolder: folder, in: s, at: d)
     c.embeds = picURLs.map(\.lastPathComponent)
+    // An Inbox note's name, from the first line as it reads (else the page title, else the time), numbered when taken.
+    func inboxName() -> String {
+        let firstLine = shownText(note.split(separator: "\n").first.map(String.init) ?? "")
+        // A first line with nothing a file name can hold ("???") falls back, so the note is never a hidden ".md".
+        let title = [firstLine, c.title].map { noteName($0) }.first { !$0.isEmpty } ?? "Capture \(formatDate(d, "YYYY-MM-DD HH-mm"))"
+        var name = title, n = 2
+        while FileManager.default.fileExists(atPath: s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md")).path) { name = "\(title) \(n)"; n += 1 }
+        return name
+    }
     func finish() throws -> String {
-        let source = try sourceNote(c, in: s, at: d)
+        var listed: [String]?  // every note in the vault, read once per save and only when a link needs it
+        func notes() -> [String] { if listed == nil { listed = vaultNotes(s) }; return listed! }
+        let source = try sourceNote(c, in: s, at: d, notes: notes)
         var note = note
+        let inbox = dest == .inbox || dest == .readLater ? inboxName() : nil
         // Found by another name ("Bob" for Robert): the link goes to the note and still reads as typed.
-        // Every note made first, so a new note that shares a name with another gets its folder in the link.
+        // Every note made first, so a new note that shares a name with another gets its folder in the link;
+        // the Inbox note about to be written counts too, so "[[Acme]]" in "Inbox/Acme" doesn't open itself.
         let made = try linked.filter { note.contains("[[\($0.name)]]") }.compactMap { p in try ownNote(p.name, p.type, in: s).map { (p.name, $0) } }
-        let names = made.isEmpty ? [] : vaultNotes(s).map(linkName)
-        for (shown, path) in made { note = note.replacingOccurrences(of: "[[\(shown)]]", with: wikiLink(path, shown: shown, names: names)) }
+        if !made.isEmpty { listed = nil }  // notes just made are in the list
+        let all = made.isEmpty ? [] : notes() + (inbox.map { [joinPath(s.inboxFolder, $0 + ".md")] } ?? [])
+        for (shown, path) in made { note = note.replacingOccurrences(of: "[[\(shown)]]", with: wikiLink(path, shown: shown, notes: all)) }
         let line = { dailyEntry(c, note: project.map { "\(note.trimmingCharacters(in: .whitespacesAndNewlines)) [[\($0.name)]]" } ?? note, source: source, at: d) }
         switch dest {
         case .today:
@@ -586,11 +609,7 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
             try write(body + gap + line() + "\n", to: url, in: s.root)
             return path
         case .inbox, .readLater:
-            let firstLine = note.split(separator: "\n").first.map(String.init) ?? ""
-            // A first line with nothing a file name can hold ("???") falls back, so the note is never a hidden ".md".
-            let title = [firstLine, c.title].map { noteName($0) }.first { !$0.isEmpty } ?? "Capture \(formatDate(d, "YYYY-MM-DD HH-mm"))"
-            var name = title, n = 2
-            while FileManager.default.fileExists(atPath: s.root.appendingPathComponent(joinPath(s.inboxFolder, name + ".md")).path) { name = "\(title) \(n)"; n += 1 }
+            let name = inbox ?? inboxName()
             var fm = ["---", "type: capture", "created: \(formatDate(d, "YYYY-MM-DD[T]HH:mm"))"]
             if let source { fm.append("source: \(yaml("[[\(source)]]"))") } else if let l = c.link { fm.append("source_url: \(yaml(l))") }
             if let project { fm.append("project: \(yaml("[[\(project.name)]]"))") }

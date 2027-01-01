@@ -233,7 +233,7 @@ func saveTask(_ c: Capture, note: String, source: String?, project: ProjectRef?,
     }
 
     let title = r.title.replacingOccurrences(of: "[\\x00-\\x1f\\x7f]", with: "", options: .regularExpression)
-    let base0 = title.replacingOccurrences(of: "[<>:\"/\\\\|?*#\\[\\]]", with: "", options: .regularExpression)
+    let base0 = shownText(title).replacingOccurrences(of: "[<>:\"/\\\\|?*#\\[\\]]", with: "", options: .regularExpression)
         .replacingOccurrences(of: "^\\.+|\\.+$", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
     let base = base0.isEmpty ? "untitled" : base0
     let folder = s.tasksFolder

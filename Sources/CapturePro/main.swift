@@ -152,9 +152,12 @@ func selfTest() -> Bool {
     eq(menuItems(.people, "lee park", types: [person], own: ownNotes).map(\.title).joined(separator: "|"), "Lee Park", "menu: no new-person row for a name already there")
     // The @ list, type first as in LifeWorld
     func at(_ q: String) -> String { atItems(q, types: [person, company], own: ownNotes, notes: ["Work/Obsidian plugins.md", "Studio lease.md"]).map(\.title).joined(separator: "|") }
-    eq(wikiLink("Orgs/Mercury", shown: "Mercury", names: ["Mercury", "mercury"]), "[[Orgs/Mercury|Mercury]]", "link: the folder when two notes share the name")
-    eq(wikiLink("Orgs/Acme", shown: "Acme", names: ["Acme", "Mercury"]), "[[Acme]]", "link: the name alone when it is the only one")
-    eq(wikiLink("People/Robert", shown: "Bob", names: ["Robert"]), "[[Robert|Bob]]", "link: the words as typed when they differ")
+    eq(wikiLink("Orgs/Mercury", shown: "Mercury", notes: ["Orgs/Mercury.md", "Topics/mercury.md"]), "[[Orgs/Mercury|Mercury]]", "link: the folder when two notes share the name")
+    eq(wikiLink("Orgs/Mercury", shown: "Mercury", notes: ["Topics/Mercury.md"]), "[[Orgs/Mercury|Mercury]]", "link: the folder when another note has the name, though this one wasn't listed (a linked folder)")
+    eq(wikiLink("Orgs/Acme", shown: "Acme", notes: ["Orgs/Acme.md", "Mercury.md"]), "[[Acme]]", "link: the name alone when it is the only one")
+    eq(wikiLink("C# notes/Mercury", shown: "Mercury", notes: ["Topics/Mercury.md"]), "[[Mercury]]", "link: no folder a link can't hold (#)")
+    eq(wikiLink("People/Robert", shown: "Bob", notes: ["People/Robert.md"]), "[[Robert|Bob]]", "link: the words as typed when they differ")
+    eq(shownText("Call [[Orgs/Acme|Acme]] and [[Bo]]"), "Call [[Acme]] and [[Bo]]", "link: a line as it reads, for a file name")
     eq(at(""), "Person|Company|Note", "@ list: the types first")
     eq(atItems("", types: [person, company], own: [:], notes: []).map(\.icon).joined(separator: "|"), "person|building.2|doc.text", "@ list: each type with its icon")
     eq(at("co"), "Person|Company|Stephens & Co", "@ list: types starting so (Person by its other name, contact), then notes with a word starting so")
@@ -236,6 +239,8 @@ func selfTest() -> Bool {
         check(get("Daily/12-26-2026.md").contains("- 10:42  [[Notes that last]]: Use this\n  > The best tool\n  > asks for nothing.\n- 10:43  [[Notes that last]]: Again"), "save: second capture under the first")
         check(!fm.fileExists(atPath: root.appendingPathComponent("01 Inbox/Sources/Notes that last (Slow Reads).md").path), "save: same page reuses its Source note")
         eq(get("People/Maya Chen.md"), "---\nkind: contact\ntype: person\n---\n", "save: author gets a Person note with the Person type's properties")
+        try saveCapture(Capture(kind: .page, app: "Safari", title: "Paul Graham", link: "https://paulgraham.example", author: "Paul Graham"), note: "", to: .today, in: s, at: d)
+        check(get("01 Inbox/Sources/Paul Graham.md").contains("author: \"[[People/Paul Graham|Paul Graham]]\""), "save: a page named for its author links to the person, not to itself")
         put("People/Friends/Dana Ortiz.md", "---\ntype: person\n---\nKnown\n")
         put("People/Sam Lee.md", "---\naliases:\n  - Clay Lab\n---\n")
         eq((try personNote("dana ortiz", in: s)) ?? "", "People/Friends/Dana Ortiz", "person: found in a subfolder, any case")
@@ -330,6 +335,13 @@ func selfTest() -> Bool {
         try saveCapture(Capture(), note: "Hired [[Mercury]] and [[Acme]]", to: .note("Work/Studio lease.md"), in: s, linked: [OwnLink(name: "Mercury", type: sCompany), OwnLink(name: "Acme", type: sCompany)], at: d)
         check(get("Work/Studio lease.md").contains("Hired [[Orgs/Mercury|Mercury]] and [[Acme]]"), "@ list: a new note sharing its name with another links by its folder, so it opens the one picked")
         eq(get("Topics/Mercury.md"), "A topic\n", "@ list: the other note of that name is left as it was")
+        let inboxed = try saveCapture(Capture(), note: "[[Mercury]]", to: .inbox, in: s, linked: [OwnLink(name: "Mercury", type: sCompany)], at: d)
+        check(get(inboxed).contains("[[Orgs/Mercury|Mercury]]") && inboxed.hasSuffix("/Mercury.md"), "@ list: an Inbox note named for a pick links to the pick, not to itself")
+        put("Orgs/Old/Zeta.md", "old\n"); put("Orgs/Zeta.md", "now\n")
+        eq(try ownNote("Zeta", sCompany, in: s) ?? "", "Orgs/Zeta", "@ list: a note right in the type's folder before one further down")
+        put("Topics/Lee Park.md", "A topic\n")
+        let filed = try saveCapture(Capture(), note: "Call [[Lee Park]] soon", to: .inbox, in: s, linked: [OwnLink(name: "Lee Park", type: sPerson)], at: d)
+        check(filed.hasSuffix("/Call Lee Park soon.md") && get(filed).contains("Call [[People/Lee Park|Lee Park]] soon"), "@ list: a folder in a link stays out of the Inbox note's name")
         do { try saveCapture(Capture(), note: "x", to: .note("Gone.md"), in: s, at: d); check(false, "note: a missing note refused") }
         catch { check(!fm.fileExists(atPath: root.appendingPathComponent("Gone.md").path), "note: a missing note is not made") }
         try saveCapture(Capture(), note: "Glaze test", to: .today, in: s, project: studio, at: d)
@@ -477,6 +489,9 @@ func selfTest() -> Bool {
         t.note = "See [["; t.noteChanged(); t.note += "Brand new"; t.noteChanged()
         if let last = t.items.last { t.choose(last) }
         eq(t.note, "See [[Brand new]] ", "pickers: a name that is no note yet still goes in as a link")
+        t.note = "Learn [["; t.noteChanged(); t.note += "Node.js"; t.noteChanged()
+        if let last = t.items.last { t.choose(last) }
+        eq(t.note, "Learn [[Node.js]] ", "pickers: a new note's name keeps its dot")
         t.lists = ([], [:], ["Companies/Obsidian.md", "Topics/Obsidian.md"])
         t.note = "See [["; t.noteChanged(); t.note += "Obsid"; t.noteChanged()
         if let c = t.items.first(where: { $0.detail == "Companies" }) { t.choose(c) }
