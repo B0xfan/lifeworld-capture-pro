@@ -350,6 +350,31 @@ func selfTest() -> Bool {
         check(false, "save threw: \(error)")
     }
 
+    // Which page: Dia's Peek preview floats over the tab the browser reports, so the page on screen wins.
+    let tab = PageRef(url: "https://www.youtube.com/results?search_query=clay", title: "clay - YouTube")
+    let peek = PageRef(url: "https://www.youtube.com/watch?v=abc", title: "How potters center clay - YouTube")
+    check(pickPage(shown: peek, script: tab).map { $0.page == peek && !$0.details } == true, "page: a Peek preview beats the tab behind it, without that tab's details")
+    check(pickPage(shown: tab, script: tab).map { $0.page == tab && $0.details } == true, "page: the tab on screen gets its details read")
+    check(pickPage(shown: nil, script: tab).map { $0.page == tab && $0.details } == true, "page: nothing read on screen falls back to the tab")
+    check(pickPage(shown: PageRef(url: "about:blank", title: ""), script: tab)?.page == tab, "page: a shown page that isn't on the web is ignored")
+    check(pickPage(shown: peek, script: nil).map { $0.page == peek && !$0.details } == true, "page: the page on screen alone is enough")
+
+    // Which app: one left in front with no window of its own gives way to the window on top.
+    check(pickSource(front: "Obsidian", inWindow: false, regular: true, top: "Dia", last: "Obsidian") == "Dia", "source: an app with no window in front gives way to the window on top")
+    check(pickSource(front: "Obsidian", inWindow: true, regular: true, top: "Dia", last: nil) == "Obsidian", "source: the app whose window you are in")
+    check(pickSource(front: "CleanYard", inWindow: false, regular: false, top: nil, last: "Dia") == "Dia", "source: a menu bar app in front falls back to the last app")
+    check(pickSource(front: "Safari", inWindow: false, regular: true, top: nil, last: nil) == "Safari", "source: nothing else known keeps the front app")
+
+    // Dragging the window's background moves it (a SwiftUI window doesn't on its own).
+    MainActor.assumeIsolated {
+        let host = NSHostingView(rootView: CaptureView(model: CaptureModel()))
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+        w.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let hit = host.hitTest(NSPoint(x: 5, y: host.bounds.midY))
+        check(hit?.mouseDownCanMoveWindow == true, "window: dragging its background moves it (hit \(hit.map { String(describing: type(of: $0)) } ?? "nothing"))")
+    }
+
     print("\(passed) passed, \(failed) failed")
     return failed == 0
 }

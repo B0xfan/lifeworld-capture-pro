@@ -39,6 +39,17 @@ var w=n('article');if(w<200)w=Math.max(w,n('main'))||n('body');
 return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):'',w].join('\\t')})()
 """
 
+// Which page to save, and whether the page script may read its details (it runs on the tab the browser reports).
+struct PageRef: Equatable { var url: String; var title: String }
+func pickPage(shown: PageRef?, script: PageRef?) -> (page: PageRef, details: Bool)? {
+    script.map { ($0, true) }
+}
+
+// Which app a capture reads.
+func pickSource<A>(front: A?, inWindow: Bool, regular: Bool, top: A?, last: A?) -> A? {
+    inWindow || regular ? front : (last ?? front)
+}
+
 @MainActor enum Context {
     static var trusted: Bool { AXIsProcessTrusted() }
     // Asks for Accessibility once (macOS shows its own box); later calls only check.
@@ -121,18 +132,20 @@ return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):'',w]
             let isSafari = bid == Browser.safari
             let tab = isSafari ? "current tab" : "active tab"
             let titleWord = isSafari ? "name" : "title"
-            if let r = runScript("tell application id \(asLiteral(bid)) to tell front window to return (URL of \(tab)) & (character id 9) & (\(titleWord) of \(tab))") {
-                let p = r.components(separatedBy: "\t")
-                if let url = p.first, url.hasPrefix("http") {
+            let script = runScript("tell application id \(asLiteral(bid)) to tell front window to return (URL of \(tab)) & (character id 9) & (\(titleWord) of \(tab))")
+                .map { $0.components(separatedBy: "\t") }.map { PageRef(url: $0[0], title: $0.count > 1 ? $0[1] : "") }
+            if let picked = pickPage(shown: nil, script: script) {
+                let url = picked.page.url, details = picked.details
+                if url.hasPrefix("http") {
                     c.kind = .page
                     c.link = url
-                    c.title = p.count > 1 ? p[1] : ""
+                    c.title = picked.page.title
                     c.site = URL(string: url)?.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
                     let js = isSafari
                         ? "tell application id \(asLiteral(bid)) to do JavaScript \(asLiteral(pageScript)) in current tab of front window"
                         : "tell application id \(asLiteral(bid)) to execute active tab of front window javascript \(asLiteral(pageScript))"
                     // Dia refuses page scripts without a special start-up switch: skip the try.
-                    let meta = bid == "company.thebrowser.dia" ? nil : runScript(js)?.components(separatedBy: "\t")
+                    let meta = !details || bid == "company.thebrowser.dia" ? nil : runScript(js)?.components(separatedBy: "\t")
                     if let m = meta, m.count == 5 {
                         if !m[0].isEmpty, !m[0].hasPrefix("http") { c.author = m[0] }
                         c.published = dayOnly(m[1])
