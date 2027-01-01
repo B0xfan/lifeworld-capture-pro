@@ -98,8 +98,9 @@ import Carbon.HIToolbox
         if panel.isOpen { panel.show(); return }
         let front = app.flatMap { $0.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : $0 }
         let last = lastRegular.flatMap { $0.isTerminated ? nil : $0 }
-        let src = pickSource(front: front, inWindow: front.map(Context.hasFocusedWindow) ?? false,
-                             regular: front?.activationPolicy == .regular, top: nil, last: last)
+        let inWindow = front.map(Context.hasFocusedWindow) ?? false
+        let src = pickSource(front: front, inWindow: inWindow, regular: front?.activationPolicy == .regular,
+                             top: inWindow ? nil : Context.topWindowApp(), last: last)
         let m = panel.model
         // After a failed save your words and choice wait for the next try; otherwise each capture starts fresh on Today.
         m.reset(keepWords: lastSaveFailed)

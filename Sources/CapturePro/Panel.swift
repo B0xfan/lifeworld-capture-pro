@@ -95,6 +95,11 @@ struct CaptureView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            DragHandle()
+                .frame(height: 20)
+                .overlay(Capsule().fill(Color.white.opacity(0.22)).frame(width: 40, height: 5).allowsHitTesting(false))
+                .help("Drag to move")
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
                 if !model.capture.selection.isEmpty {
                     QuoteView(text: model.capture.selection) { model.capture.selection = "" }
@@ -130,7 +135,7 @@ struct CaptureView: View {
             .padding(12)
             .background(Color.white.opacity(0.04), in: .rect(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.14)))
-            .padding([.horizontal, .top], 14)
+            .padding(.horizontal, 14)
 
             if model.menu != nil { MenuList(model: model).padding(.horizontal, 14).padding(.top, 6) }
 

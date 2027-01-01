@@ -41,13 +41,18 @@ return [a,d,m('meta[property="og:site_name"]'),v?Math.floor(v.currentTime):'',w]
 
 // Which page to save, and whether the page script may read its details (it runs on the tab the browser reports).
 struct PageRef: Equatable { var url: String; var title: String }
+// The page on screen wins: Dia's Peek preview floats over the tab the browser reports.
+// shortcut: any other difference (a browser spelling the same address two ways) also skips the details; fine while pages still save.
 func pickPage(shown: PageRef?, script: PageRef?) -> (page: PageRef, details: Bool)? {
-    script.map { ($0, true) }
+    if let s = shown, s.url.hasPrefix("http"), s.url != script?.url { return (s, false) }
+    return script.map { ($0, true) }
 }
 
-// Which app a capture reads.
+// Which app a capture reads: the one whose window you are in, else the one whose window is on top of the screen.
+// (An app can stay "front" with no window here: a menu bar app after a screenshot, or Obsidian with its window on another desktop.)
 func pickSource<A>(front: A?, inWindow: Bool, regular: Bool, top: A?, last: A?) -> A? {
-    inWindow || regular ? front : (last ?? front)
+    if inWindow { return front }
+    return top ?? (regular ? front : (last ?? front))
 }
 
 @MainActor enum Context {
@@ -117,6 +122,35 @@ func pickSource<A>(front: A?, inWindow: Bool, regular: Bool, top: A?, last: A?) 
         trusted && ax(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute) != nil
     }
 
+    // The ordinary app whose window is on top of the screen (Capture Pro's own left out).
+    static func topWindowApp() -> NSRunningApplication? {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 && (w[kCGWindowAlpha as String] as? Double ?? 1) > 0 {
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
+                  let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular else { continue }
+            return app
+        }
+        return nil
+    }
+
+    // The web page holding the keyboard focus, read through Accessibility. The outermost one, so a video player
+    // embedded in a page gives the page.
+    static func shownPage(of app: NSRunningApplication) -> PageRef? {
+        guard trusted, var e = ax(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedUIElementAttribute) else { return nil }
+        var found: PageRef?
+        for _ in 0..<200 {
+            guard CFGetTypeID(e) == AXUIElementGetTypeID() else { break }
+            let el = e as! AXUIElement
+            if ax(el, kAXRoleAttribute) as? String == "AXWebArea" {
+                let v = ax(el, "AXURL")
+                if let url = (v as? URL)?.absoluteString ?? (v as? String) { found = PageRef(url: url, title: (ax(el, kAXTitleAttribute) as? String) ?? "") }
+            }
+            guard let p = ax(el, kAXParentAttribute) else { break }
+            e = p
+        }
+        return found
+    }
+
     static func windowTitle(of app: NSRunningApplication) -> String {
         guard trusted else { return "" }
         let el = AXUIElementCreateApplication(app.processIdentifier)
@@ -134,7 +168,7 @@ func pickSource<A>(front: A?, inWindow: Bool, regular: Bool, top: A?, last: A?) 
             let titleWord = isSafari ? "name" : "title"
             let script = runScript("tell application id \(asLiteral(bid)) to tell front window to return (URL of \(tab)) & (character id 9) & (\(titleWord) of \(tab))")
                 .map { $0.components(separatedBy: "\t") }.map { PageRef(url: $0[0], title: $0.count > 1 ? $0[1] : "") }
-            if let picked = pickPage(shown: nil, script: script) {
+            if let picked = pickPage(shown: shownPage(of: app), script: script) {
                 let url = picked.page.url, details = picked.details
                 if url.hasPrefix("http") {
                     c.kind = .page
