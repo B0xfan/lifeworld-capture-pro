@@ -500,13 +500,13 @@ func selfTest() -> Bool {
     }()
     let menus: [(String, (CaptureModel) -> Void)] = [
         ("actions", { $0.note = "Call Dana friday 3pm about the lease /"; $0.noteChanged() }),
-        ("projects", { $0.note = "Glaze order /"; $0.noteChanged(); $0.lists = ([ProjectRef(name: "Home", path: "P/Home"), ProjectRef(name: "Spring show", path: "P/Spring show"), ProjectRef(name: "Studio lease", path: "P/Studio lease")], [], []); $0.menu = .projects; $0.pick = 1 }),
+        ("projects", { $0.note = "Glaze order /"; $0.noteChanged(); $0.lists = ([ProjectRef(name: "Home", path: "P/Home"), ProjectRef(name: "Spring show", path: "P/Spring show"), ProjectRef(name: "Studio lease", path: "P/Studio lease")], [:], []); $0.menu = .projects; $0.pick = 1 }),
         ("people", { $0.vault = demo; $0.note = "Ask /"; $0.noteChanged(); $0.lists = ([], ["Person": ["Lee Park", "Maya Chen"]], []); $0.menu = .people; $0.note = "Ask /lee" }),
-        ("places", { $0.note = "Lease notes /"; $0.noteChanged(); $0.lists = ([], [], ["Work/Studio lease.md", "Work/Lease renewal 2027.md"]); $0.menu = .places; $0.note = "Lease notes /lease" }),
+        ("places", { $0.note = "Lease notes /"; $0.noteChanged(); $0.lists = ([], [:], ["Work/Studio lease.md", "Work/Lease renewal 2027.md"]); $0.menu = .places; $0.note = "Lease notes /lease" }),
         ("mention", { $0.vault = demo; $0.note = "Podcast with @"; $0.noteChanged() }),
         ("mention-person", { $0.vault = demo; $0.note = "Podcast with @"; $0.noteChanged(); $0.lists = ([], ["Person": ["Lee Park", "Maya Chen", "Steph Ango", "Stella Reyes"]], []); $0.note += "Person/St"; $0.noteChanged() }),
         ("mention-new", { $0.vault = demo; $0.note = "Podcast with @"; $0.noteChanged(); $0.lists = ([], ["Person": ["Lee Park", "Steph Ango"]], []); $0.note += "Person/Mara Lopez"; $0.noteChanged() }),
-        ("link", { $0.note = "Podcast with [[Steph Ango]] who is the CEO of [["; $0.noteChanged(); $0.lists = ([], [], ["Companies/Obsidian.md", "Work/Obsidian plugins.md"]); $0.note += "Obsid"; $0.noteChanged() }),
+        ("link", { $0.note = "Podcast with [[Steph Ango]] who is the CEO of [["; $0.noteChanged(); $0.lists = ([], [:], ["Companies/Obsidian.md", "Work/Obsidian plugins.md"]); $0.note += "Obsid"; $0.noteChanged() }),
         ("task", { $0.note = "Call Dana friday 3pm about the lease"; $0.dest = .task; $0.project = ProjectRef(name: "Studio lease", path: "P/Studio lease") }),
     ]
     for (name, set) in menus {
