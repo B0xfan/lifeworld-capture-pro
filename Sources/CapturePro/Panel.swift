@@ -45,8 +45,9 @@ import UniformTypeIdentifiers
             let q = menuQuery
             // After "@", a space with no one found ends the list unless it reads like a new name ("Steph Ango"), as in
             // LifeWorld: "Ping @team tomorrow" is just words, so Return starts a new line instead of adding a person.
+            // The one space just typed after a first name ("@Steph ") keeps the list open for the last name.
             let typed = q.trimmingCharacters(in: .whitespaces).lowercased()
-            let justWords = menuAnchor.hasSuffix("@") && (q.hasPrefix(" ") || (q.contains(" ") && !nameLike(q)
+            let justWords = menuAnchor.hasSuffix("@") && (q.hasPrefix(" ") || (q.contains(" ") && !nameLike(q.hasSuffix(" ") ? String(q.dropLast()) : q)
                 && !(lists?.people ?? []).contains { $0.lowercased().contains(typed) }))
             if !note.hasPrefix(menuAnchor) || q.contains("\n") || q.contains("]]") || (menu == .actions && q.contains(" ")) || justWords { menu = nil }
             pick = 0
