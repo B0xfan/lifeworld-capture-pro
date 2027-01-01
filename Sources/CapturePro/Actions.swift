@@ -301,10 +301,10 @@ func vaultNotes(_ s: VaultSettings) -> [String] {
 
 // MARK: the menu itself
 
-enum MenuMode { case actions, projects, people, places }
+enum MenuMode { case actions, projects, people, places, links }
 
 enum MenuPick: Hashable {
-    case dest(Destination), open(MenuMode), project(ProjectRef), person(String)
+    case dest(Destination), open(MenuMode), project(ProjectRef), person(String), link(String)
 }
 
 struct MenuItem: Identifiable, Hashable {
@@ -345,5 +345,20 @@ func menuItems(_ mode: MenuMode, _ query: String, projects: [ProjectRef] = [], p
         let found = notes.filter { ($0 as NSString).lastPathComponent.lowercased().contains(q) }.prefix(6)
             .map { MenuItem(icon: "doc.text", title: Destination.note($0).label, detail: ($0 as NSString).deletingLastPathComponent, pick: .dest(.note($0))) }
         return places + found
+    case .links:
+        guard !q.isEmpty else { return [] }
+        var out = notes.filter { linkName($0).lowercased().contains(q) }.prefix(8)
+            .map { MenuItem(icon: "doc.text", title: linkName($0), detail: ($0 as NSString).deletingLastPathComponent, pick: .link($0)) }
+        let typed = noteName(query)
+        if !typed.isEmpty, !notes.contains(where: { linkName($0).lowercased() == typed.lowercased() }) {
+            out.append(MenuItem(icon: "plus", title: "Link to a new note “\(typed)”", pick: .link(typed)))
+        }
+        return out
     }
+}
+
+// A note's name as a [[link]] writes it: no folder, no ".md".
+func linkName(_ path: String) -> String {
+    let name = (path as NSString).lastPathComponent
+    return name.hasSuffix(".md") ? String(name.dropLast(3)) : name
 }

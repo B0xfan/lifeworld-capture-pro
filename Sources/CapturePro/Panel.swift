@@ -16,14 +16,16 @@ import UniformTypeIdentifiers
     var onSave: () -> Void = {}
     var onClose: () -> Void = {}
     var onOpenAccess: () -> Void = {}
+    var onHeight: (CGFloat) -> Void = { _ in }  // the window follows what it holds
 
-    // The "/" menu. It reads what's typed after the "/" at the end of your words.
-    // shortcut: a "/" typed in the middle of the text doesn't open it; add cursor tracking if people ask.
+    // The "/" menu, and the @ person and [[ note pickers. Each reads what's typed after it at the end of your words.
+    // shortcut: a "/", "@" or "[[" typed in the middle of the text doesn't open it; add cursor tracking if people ask.
     var project: ProjectRef?
     var people: [String] = []       // picked from the menu; each gets a Person note if it has none
     var vault: VaultSettings?
     var menu: MenuMode?
-    var menuAnchor = ""             // your words up to and including the "/"
+    var menuAnchor = ""             // your words up to and including the "/", "@" or "[["
+    var trigger = 1                 // how many characters at the end of menuAnchor opened the menu
     var pick = 0                    // the highlighted row
     var lists: (projects: [ProjectRef], people: [String], notes: [String])?
 
@@ -41,11 +43,32 @@ import UniformTypeIdentifiers
     func noteChanged() {
         if menu != nil {
             let q = menuQuery
-            if !note.hasPrefix(menuAnchor) || q.contains("\n") || (menu == .actions && q.contains(" ")) { menu = nil }
+            if !note.hasPrefix(menuAnchor) || q.contains("\n") || q.contains("]]") || (menu == .actions && q.contains(" "))
+                || (menuAnchor.hasSuffix("@") && q.hasPrefix(" ")) { menu = nil }  // "@ " is "at", not a person
             pick = 0
-        } else if note.hasSuffix("/"), note.count == 1 || note.dropLast().last?.isWhitespace == true {
-            menuAnchor = note; menu = .actions; pick = 0
+            return
         }
+        func afterSpace(_ n: Int) -> Bool { note.count == n || note.dropLast(n).last?.isWhitespace == true }
+        if note.hasSuffix("[["), !note.hasSuffix("[[[") { open(.links, trigger: 2) }
+        else if note.hasSuffix("@"), afterSpace(1) { open(.people, trigger: 1) }  // not inside an email address
+        else if note.hasSuffix("/"), afterSpace(1) { open(.actions, trigger: 1) }
+    }
+
+    private func open(_ mode: MenuMode, trigger n: Int) {
+        menuAnchor = note; trigger = n; load(mode); menu = mode; pick = 0
+    }
+
+    // Only the list asked for: reading every note of a big vault takes a moment.
+    private func load(_ mode: MenuMode) {
+        guard let v = vault else { return }
+        var l = lists ?? ([], [], [])
+        switch mode {
+        case .projects where l.projects.isEmpty: l.projects = openProjects(v)
+        case .people where l.people.isEmpty: l.people = peopleNames(v)
+        case .places where l.notes.isEmpty, .links where l.notes.isEmpty: l.notes = vaultNotes(v)
+        default: break
+        }
+        lists = l
     }
 
     func move(_ by: Int) {
@@ -54,19 +77,10 @@ import UniformTypeIdentifiers
     }
 
     func choose(_ item: MenuItem) {
-        let words = String(menuAnchor.dropLast())  // your words without the "/" and what followed it
+        let words = String(menuAnchor.dropLast(trigger))  // your words without the "/", "@" or "[[" and what followed it
         switch item.pick {
         case .open(let mode):
-            if let v = vault {  // only the list asked for: reading every note of a big vault takes a moment
-                var l = lists ?? ([], [], [])
-                switch mode {
-                case .projects where l.projects.isEmpty: l.projects = openProjects(v)
-                case .people where l.people.isEmpty: l.people = peopleNames(v)
-                case .places where l.notes.isEmpty: l.notes = vaultNotes(v)
-                default: break
-                }
-                lists = l
-            }
+            load(mode)
             menu = mode; pick = 0; note = menuAnchor
             return
         case .dest(let d): dest = d; note = words
@@ -74,6 +88,7 @@ import UniformTypeIdentifiers
         case .person(let name):
             if !people.contains(name) { people.append(name) }
             note = words + "[[\(name)]] "
+        case .link(let path): note = words + "[[\(linkName(path))]] "
         }
         menu = nil
     }
@@ -201,6 +216,8 @@ struct CaptureView: View {
         }
         .frame(width: 620)
         .background(Color(red: 0.125, green: 0.129, blue: 0.149).opacity(0.97), in: .rect(cornerRadius: 14))
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.onHeight($0) }
         .environment(\.colorScheme, .dark)
         .onAppear { typing = true }
     }
@@ -222,7 +239,7 @@ private struct MenuList: View {
                 Text(head).font(.system(size: 11, weight: .semibold)).foregroundStyle(mute).padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
             }
             if items.isEmpty {
-                Text(model.menu == .people ? "Type a name" : "Nothing matches").font(.system(size: 13)).foregroundStyle(mute).padding(10)
+                Text(model.menu == .people ? "Type a name" : model.menu == .links ? "Type a note's name" : "Nothing matches").font(.system(size: 13)).foregroundStyle(mute).padding(10)
             }
             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                 Button { model.choose(item) } label: {
@@ -248,6 +265,7 @@ private struct MenuList: View {
         switch model.menu {
         case .projects: return "LINK A PROJECT"
         case .people: return "ADD A PERSON"
+        case .links: return "LINK A NOTE"
         case .places: return "WHERE IT GOES · type to find a note"
         default: return nil
         }
@@ -427,14 +445,31 @@ final class CapturePanel: NSPanel {
         p.isMovableByWindowBackground = true
         p.hidesOnDeactivate = false
         let host = NSHostingView(rootView: CaptureView(model: model))
-        host.sizingOptions = [.preferredContentSize]
+        host.sizingOptions = []  // the height follows the content through fit(), which keeps the top edge put
         p.contentView = host
+        model.onHeight = { [weak self] h in DispatchQueue.main.async { self?.fit(h) } }
         p.center()
         p.setFrameAutosaveName("CaptureWindow")  // remembers its spot
         return p
     }()
 
     var isOpen: Bool { panel.isVisible }
-    func show() { panel.makeKeyAndOrderFront(nil) }
+    func show() {
+        panel.makeKeyAndOrderFront(nil)
+        if let host = panel.contentView { fit(host.fittingSize.height) }  // a size saved from an earlier capture
+    }
+
+    // Grows or shrinks the window to what it holds (a long quote, a list open), keeping its top edge where it is and
+    // the whole window on screen, top first, so the strip to drag it by is never cut off.
+    private func fit(_ h: CGFloat) {
+        var f = panel.frame
+        guard h > 0, abs(f.height - h) > 0.5 else { return }
+        f.origin.y += f.height - h
+        f.size.height = h
+        if let vis = (panel.screen ?? NSScreen.main)?.visibleFrame {
+            f.origin.y = min(max(f.origin.y, vis.minY), vis.maxY - h)
+        }
+        panel.setFrame(f, display: true)
+    }
     func close() { panel.orderOut(nil) }
 }
