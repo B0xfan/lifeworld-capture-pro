@@ -375,6 +375,45 @@ func selfTest() -> Bool {
         let top = NSPoint(x: host.bounds.midX, y: host.isFlipped ? 10 : host.bounds.height - 10)
         let hit = host.hitTest(host.convert(top, to: host.superview))
         check(hit is DragHandle.Strip, "window: the top strip is there to drag the window by (hit \(hit.map { String(describing: type(of: $0)) } ?? "nothing"))")
+
+        // The real window grows with what it holds (a long quote, the person list), so nothing is cut off, the strip included.
+        let pc = PanelController(), m = pc.model
+        m.capture = Capture(kind: .page, app: "Dia", title: "The Philosophy of Obsidian", link: "https://example.com", selection: String(repeating: "A long quote that fills the box. ", count: 20))
+        m.note = "Ask /"; m.noteChanged()
+        m.lists = ([], (1...8).map { "Person \($0)" }, []); m.menu = .people
+        let p = pc.panel
+        p.setFrameOrigin(NSPoint(x: 100, y: 100)); p.orderFront(nil)
+        for _ in 0..<5 { p.contentView?.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+        let need = (p.contentView as? NSHostingView<CaptureView>)?.fittingSize.height ?? 0
+        check(p.frame.height >= need - 1, "window: grows to fit a long quote and the person list (window \(Int(p.frame.height)), needs \(Int(need)))")
+        if let cv = p.contentView {
+            let hit2 = cv.hitTest(cv.convert(NSPoint(x: cv.bounds.midX, y: cv.isFlipped ? 10 : cv.bounds.height - 10), to: cv.superview))
+            check(hit2 is DragHandle.Strip, "window: the drag strip is still at the top when the window is full (hit \(hit2.map { String(describing: type(of: $0)) } ?? "nothing"))")
+        }
+        p.orderOut(nil)
+
+        // Typing @ or [[ opens a list; the pick goes into your words as a link.
+        let t = CaptureModel()
+        t.note = "I listened to a podcast with @"; t.noteChanged()
+        check(t.menu == .people, "pickers: @ after a space opens the person list")
+        t.lists = ([], ["Alexa Gomez", "Steph Ango"], ["Companies/Obsidian.md", "Work/Obsidian plugins.md"])
+        t.note += "steph"; t.noteChanged()
+        if let first = t.items.first { t.choose(first) }
+        eq(t.note, "I listened to a podcast with [[Steph Ango]] ", "pickers: the person picked goes in as a link")
+        check(t.people == ["Steph Ango"], "pickers: the person picked is linked to the capture")
+        t.note += "who is the CEO of [["; t.noteChanged()
+        check(t.menu != nil, "pickers: [[ opens the note list")
+        t.note += "obsid"; t.noteChanged()
+        eq(t.items.map(\.title).joined(separator: "|"), "Obsidian|Obsidian plugins|Link to a new note “obsid”", "pickers: notes found by name, plus a new one")
+        if let first = t.items.first { t.choose(first) }
+        eq(t.note, "I listened to a podcast with [[Steph Ango]] who is the CEO of [[Obsidian]] ", "pickers: the note picked goes in as a link")
+        t.note += "mail me at john@"; t.noteChanged()
+        check(t.menu == nil, "pickers: an @ inside a word (an email address) opens nothing")
+        t.note = "Meet @"; t.noteChanged(); t.note += " "; t.noteChanged()
+        check(t.menu == nil, "pickers: @ followed by a space closes the list")
+        t.note = "See [["; t.noteChanged(); t.note += "Brand new"; t.noteChanged()
+        if let last = t.items.last { t.choose(last) }
+        eq(t.note, "See [[Brand new]] ", "pickers: a name that is no note yet still goes in as a link")
     }
 
     print("\(passed) passed, \(failed) failed")

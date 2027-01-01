@@ -415,7 +415,7 @@ final class CapturePanel: NSPanel {
             return handled ? nil : e
         }
     }
-    private lazy var panel: CapturePanel = {
+    lazy var panel: CapturePanel = {
         let p = CapturePanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 300),
                              styleMask: [.nonactivatingPanel, .fullSizeContentView, .borderless], backing: .buffered, defer: false)
         p.isFloatingPanel = true
