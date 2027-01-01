@@ -365,14 +365,16 @@ func selfTest() -> Bool {
     check(pickSource(front: "CleanYard", inWindow: false, regular: false, top: nil, last: "Dia") == "Dia", "source: a menu bar app in front falls back to the last app")
     check(pickSource(front: "Safari", inWindow: false, regular: true, top: nil, last: nil) == "Safari", "source: nothing else known keeps the front app")
 
-    // Dragging the window's background moves it (a SwiftUI window doesn't on its own).
+    // A strip along the top moves the window: the note box fills the rest, and a drag there selects words.
     MainActor.assumeIsolated {
         let host = NSHostingView(rootView: CaptureView(model: CaptureModel()))
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
         w.contentView = host
+        w.setContentSize(host.fittingSize)
         host.layoutSubtreeIfNeeded()
-        let hit = host.hitTest(NSPoint(x: 5, y: host.bounds.midY))
-        check(hit?.mouseDownCanMoveWindow == true, "window: dragging its background moves it (hit \(hit.map { String(describing: type(of: $0)) } ?? "nothing"))")
+        let top = NSPoint(x: host.bounds.midX, y: host.isFlipped ? 10 : host.bounds.height - 10)
+        let hit = host.hitTest(host.convert(top, to: host.superview))
+        check(hit is DragHandle.Strip, "window: the top strip is there to drag the window by (hit \(hit.map { String(describing: type(of: $0)) } ?? "nothing"))")
     }
 
     print("\(passed) passed, \(failed) failed")
