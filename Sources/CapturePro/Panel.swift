@@ -98,7 +98,7 @@ import UniformTypeIdentifiers
             linked.removeAll { $0.name == name }  // picked again as another type: the last pick wins
             linked.append(OwnLink(name: name, type: t))
             note = words + "[[\(name)]] "
-        case .link(let path): note = words + "[[\(linkName(path))]] "
+        case .link(let path): note = words + wikiLink((path as NSString).deletingPathExtension, shown: linkName(path), names: (lists?.notes ?? []).map(linkName)) + " "
         }
         menu = nil
     }

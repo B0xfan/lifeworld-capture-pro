@@ -152,6 +152,9 @@ func selfTest() -> Bool {
     eq(menuItems(.people, "lee park", types: [person], own: ownNotes).map(\.title).joined(separator: "|"), "Lee Park", "menu: no new-person row for a name already there")
     // The @ list, type first as in LifeWorld
     func at(_ q: String) -> String { atItems(q, types: [person, company], own: ownNotes, notes: ["Work/Obsidian plugins.md", "Studio lease.md"]).map(\.title).joined(separator: "|") }
+    eq(wikiLink("Orgs/Mercury", shown: "Mercury", names: ["Mercury", "mercury"]), "[[Orgs/Mercury|Mercury]]", "link: the folder when two notes share the name")
+    eq(wikiLink("Orgs/Acme", shown: "Acme", names: ["Acme", "Mercury"]), "[[Acme]]", "link: the name alone when it is the only one")
+    eq(wikiLink("People/Robert", shown: "Bob", names: ["Robert"]), "[[Robert|Bob]]", "link: the words as typed when they differ")
     eq(at(""), "Person|Company|Note", "@ list: the types first")
     eq(atItems("", types: [person, company], own: [:], notes: []).map(\.icon).joined(separator: "|"), "person|building.2|doc.text", "@ list: each type with its icon")
     eq(at("co"), "Person|Company|Stephens & Co", "@ list: types starting so (Person by its other name, contact), then notes with a word starting so")
@@ -235,8 +238,8 @@ func selfTest() -> Bool {
         eq(get("People/Maya Chen.md"), "---\nkind: contact\ntype: person\n---\n", "save: author gets a Person note with the Person type's properties")
         put("People/Friends/Dana Ortiz.md", "---\ntype: person\n---\nKnown\n")
         put("People/Sam Lee.md", "---\naliases:\n  - Clay Lab\n---\n")
-        eq((try personNote("dana ortiz", in: s)) ?? "", "Dana Ortiz", "person: found in a subfolder, any case")
-        eq((try personNote("Clay Lab", in: s)) ?? "", "Sam Lee", "person: found by alias")
+        eq((try personNote("dana ortiz", in: s)) ?? "", "People/Friends/Dana Ortiz", "person: found in a subfolder, any case")
+        eq((try personNote("Clay Lab", in: s)) ?? "", "People/Sam Lee", "person: found by alias")
         eq(get("People/Friends/Dana Ortiz.md"), "---\ntype: person\n---\nKnown\n", "person: an existing note is left as it was")
         eq(aliases("---\naliases: [A, \"B c\"]\n---\n").joined(separator: "|"), "A|B c", "aliases: inline list")
         eq(aliases("---\nalias: Solo\n---\n").joined(separator: "|"), "Solo", "aliases: one value")
@@ -323,6 +326,10 @@ func selfTest() -> Bool {
         try saveCapture(Capture(), note: "Met [[Acme Inc.]] and [[Clay Lab]]", to: .note("Work/Studio lease.md"), in: s, linked: [OwnLink(name: "Acme Inc.", type: sCompany), OwnLink(name: "Clay Lab", type: sPerson)], at: d)
         check(!fm.fileExists(atPath: root.appendingPathComponent("Orgs/Acme Inc.md").path), "@ list: picking a note whose name ends in a period makes no second note")
         check(get("Work/Studio lease.md").contains("Met [[Acme Inc.]] and [[Sam Lee|Clay Lab]]"), "@ list: a name found as another note's alias links to that note")
+        put("Topics/Mercury.md", "A topic\n")
+        try saveCapture(Capture(), note: "Hired [[Mercury]] and [[Acme]]", to: .note("Work/Studio lease.md"), in: s, linked: [OwnLink(name: "Mercury", type: sCompany), OwnLink(name: "Acme", type: sCompany)], at: d)
+        check(get("Work/Studio lease.md").contains("Hired [[Orgs/Mercury|Mercury]] and [[Acme]]"), "@ list: a new note sharing its name with another links by its folder, so it opens the one picked")
+        eq(get("Topics/Mercury.md"), "A topic\n", "@ list: the other note of that name is left as it was")
         do { try saveCapture(Capture(), note: "x", to: .note("Gone.md"), in: s, at: d); check(false, "note: a missing note refused") }
         catch { check(!fm.fileExists(atPath: root.appendingPathComponent("Gone.md").path), "note: a missing note is not made") }
         try saveCapture(Capture(), note: "Glaze test", to: .today, in: s, project: studio, at: d)
@@ -470,6 +477,10 @@ func selfTest() -> Bool {
         t.note = "See [["; t.noteChanged(); t.note += "Brand new"; t.noteChanged()
         if let last = t.items.last { t.choose(last) }
         eq(t.note, "See [[Brand new]] ", "pickers: a name that is no note yet still goes in as a link")
+        t.lists = ([], [:], ["Companies/Obsidian.md", "Topics/Obsidian.md"])
+        t.note = "See [["; t.noteChanged(); t.note += "Obsid"; t.noteChanged()
+        if let c = t.items.first(where: { $0.detail == "Companies" }) { t.choose(c) }
+        eq(t.note, "See [[Companies/Obsidian|Obsidian]] ", "pickers: of two notes with one name, the one picked is linked by its folder")
     }
 
     print("\(passed) passed, \(failed) failed")

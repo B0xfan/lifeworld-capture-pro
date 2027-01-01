@@ -430,7 +430,7 @@ func sourceNote(_ c: Capture, in s: VaultSettings, at d: Date) throws -> String?
         let url = s.root.appendingPathComponent(joinPath(dir, name + ".md"))
         guard let existing = try read(url) else {
             var fm = ["---"] + s.startLines(c.kind == .video ? "Video" : "Source") + ["link: \(yaml(link))"]
-            if let a = c.author, !a.isEmpty { fm.append("author: \(yaml(try personNote(a, in: s).map { "[[\($0)]]" } ?? a))") }
+            if let a = c.author, !a.isEmpty { fm.append("author: \(yaml(try personNote(a, in: s).map { wikiLink($0, shown: linkName($0), names: vaultNotes(s).map(linkName)) } ?? a))") }
             if let site = c.site, !site.isEmpty { fm.append("site: \(yaml(site))") }
             if let p = c.published { fm.append("published: \(p)") }
             fm.append("captured: \(formatDate(d, "YYYY-MM-DD"))")
@@ -444,29 +444,39 @@ func sourceNote(_ c: Capture, in s: VaultSettings, at d: Date) throws -> String?
 }
 
 // The author's Person note: found by name or alias (any case) in LifeWorld's Person folder or below,
-// else made there with the Person type's starting properties, as LifeWorld's @ links do. Returns its name.
+// else made there with the Person type's starting properties, as LifeWorld's @ links do. Returns its path, no ".md".
 func personNote(_ who: String, in s: VaultSettings) throws -> String? {
     try ownNote(who, NoteType(name: "Person", folder: s.peopleDir), in: s)
 }
 // A note of a type, the same way: found in the type's folder or below, else made there with its starting properties.
+// Returns its path in the vault without ".md" ("Orgs/Acme"), so a link can name the folder when it must.
 func ownNote(_ who: String, _ t: NoteType, in s: VaultSettings) throws -> String? {
     let name = noteName(who)
     guard !name.isEmpty else { return nil }
     let dir = s.root.appendingPathComponent(t.folder)
     // As picked too: a note called "Acme Inc." is found, though a new note's name would drop the end period.
     let wants = Set([name, who.trimmingCharacters(in: .whitespaces)].map { $0.lowercased() })
-    if let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.compactMap({ $0 as? URL }).filter({ $0.pathExtension == "md" }) {
-        if let f = files.first(where: { wants.contains($0.deletingPathExtension().lastPathComponent.lowercased()) }) { return f.deletingPathExtension().lastPathComponent }
-        for f in files {
-            guard let text = try? String(contentsOf: f, encoding: .utf8) else { continue }
-            if aliases(text).contains(where: { wants.contains($0.lowercased()) }) { return f.deletingPathExtension().lastPathComponent }
+    // Paths inside the type's folder as the search gives them ("Friends/Dana Ortiz.md"), kept as the vault names them.
+    if let found = FileManager.default.enumerator(atPath: dir.path)?.compactMap({ $0 as? String }).filter({ $0.hasSuffix(".md") }) {
+        func rel(_ f: String) -> String { ((t.folder as NSString).appendingPathComponent(f) as NSString).deletingPathExtension }
+        if let f = found.first(where: { wants.contains(linkName($0).lowercased()) }) { return rel(f) }
+        for f in found {
+            guard let text = try? String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8) else { continue }
+            if aliases(text).contains(where: { wants.contains($0.lowercased()) }) { return rel(f) }
         }
     }
-    let url = dir.appendingPathComponent(name + ".md")
+    let url = dir.appendingPathComponent(name + ".md"), path = (t.folder as NSString).appendingPathComponent(name)
     // Missed by the search (a linked folder, say) but there: link to it, never write over it.
-    if FileManager.default.fileExists(atPath: url.path) { return name }
+    if FileManager.default.fileExists(atPath: url.path) { return path }
     try write((["---"] + s.startLines(t.name) + ["---"]).joined(separator: "\n") + "\n", to: url, in: s.root)
-    return name
+    return path
+}
+// A [[link]] to the note at `path` (no ".md"), as Obsidian writes one: the name alone, or the folder too when
+// another note in `names` has that name (a Company and a Topic both called "Obsidian"); "|shown" when the words differ.
+func wikiLink(_ path: String, shown: String, names: [String]) -> String {
+    let name = (path as NSString).lastPathComponent
+    let target = names.filter { $0.caseInsensitiveCompare(name) == .orderedSame }.count > 1 ? path : name
+    return target == shown ? "[[\(shown)]]" : "[[\(target)|\(shown)]]"
 }
 // A note's aliases: "aliases: [A, B]", "aliases: A, B" or a "- A" list under it (Obsidian's forms).
 func aliases(_ text0: String) -> [String] {
@@ -557,9 +567,10 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
         let source = try sourceNote(c, in: s, at: d)
         var note = note
         // Found by another name ("Bob" for Robert): the link goes to the note and still reads as typed.
-        for p in linked where note.contains("[[\(p.name)]]") {
-            if let n = try ownNote(p.name, p.type, in: s), n != p.name { note = note.replacingOccurrences(of: "[[\(p.name)]]", with: "[[\(n)|\(p.name)]]") }
-        }
+        // Every note made first, so a new note that shares a name with another gets its folder in the link.
+        let made = try linked.filter { note.contains("[[\($0.name)]]") }.compactMap { p in try ownNote(p.name, p.type, in: s).map { (p.name, $0) } }
+        let names = made.isEmpty ? [] : vaultNotes(s).map(linkName)
+        for (shown, path) in made { note = note.replacingOccurrences(of: "[[\(shown)]]", with: wikiLink(path, shown: shown, names: names)) }
         let line = { dailyEntry(c, note: project.map { "\(note.trimmingCharacters(in: .whitespacesAndNewlines)) [[\($0.name)]]" } ?? note, source: source, at: d) }
         switch dest {
         case .today:
