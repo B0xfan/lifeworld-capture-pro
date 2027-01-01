@@ -586,11 +586,11 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
         func notes() -> [String] { if listed == nil { listed = vaultNotes(s) }; return listed! }
         let source = try sourceNote(c, in: s, at: d, notes: notes)
         var note = note
-        let inbox = dest == .inbox || dest == .readLater ? inboxName() : nil
         // Found by another name ("Bob" for Robert): the link goes to the note and still reads as typed.
         // Every note made first, so a new note that shares a name with another gets its folder in the link;
         // the Inbox note about to be written counts too, so "[[Acme]]" in "Inbox/Acme" doesn't open itself.
         let made = try linked.filter { note.contains("[[\($0.name)]]") }.compactMap { p in try ownNote(p.name, p.type, in: s).map { (p.name, $0) } }
+        let inbox = dest == .inbox || dest == .readLater ? inboxName() : nil  // after the notes are made: a type kept in the Inbox folder has taken its name
         if !made.isEmpty { listed = nil }  // notes just made are in the list
         let all = made.isEmpty ? [] : notes() + (inbox.map { [joinPath(s.inboxFolder, $0 + ".md")] } ?? [])
         for (shown, path) in made { note = note.replacingOccurrences(of: "[[\(shown)]]", with: wikiLink(path, shown: shown, notes: all)) }
