@@ -50,7 +50,7 @@ import UniformTypeIdentifiers
                 && !(lists?.people ?? []).contains { $0.lowercased().contains(typed) }))
             if !note.hasPrefix(menuAnchor) || q.contains("\n") || q.contains("]]") || (menu == .actions && q.contains(" ")) || justWords { menu = nil }
             pick = 0
-            return
+            if menu != nil { return }  // a list just closed: the words may end in a new "/", "@" or "[["
         }
         let afterSpace = note.dropLast().last?.isWhitespace ?? true
         if note.hasSuffix("[[") { open(.links, trigger: 2) }
