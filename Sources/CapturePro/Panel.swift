@@ -47,7 +47,8 @@ import UniformTypeIdentifiers
             if menu == .at, q.lowercased().hasPrefix("note/") { load(.links) }
             // In the @ list, a space with nothing found ends it, as in LifeWorld: "Ping @team tomorrow" is just words,
             // so Return starts a new line. A new name with spaces is typed after its type: "@Person/Steph Ango".
-            let justWords = (menu == .at || menu == .people) && q.contains(" ") && items.isEmpty
+            let name = q.firstIndex(of: "/").map { String(q[q.index(after: $0)...]) } ?? q  // a type's own name may have a space
+            let justWords = (menu == .at || menu == .people) && name.contains(" ") && items.isEmpty
             if !note.hasPrefix(menuAnchor) || q.contains("\n") || q.contains("]]") || (menu == .actions && q.contains(" ")) || justWords { menu = nil }
             pick = 0
             if menu != nil { return }  // a list just closed: the words may end in a new "/", "@" or "[["
@@ -94,7 +95,8 @@ import UniformTypeIdentifiers
         case .dest(let d): dest = d; note = words
         case .project(let p): project = p; note = words
         case .own(let name, let t):
-            if !linked.contains(OwnLink(name: name, type: t)) { linked.append(OwnLink(name: name, type: t)) }
+            linked.removeAll { $0.name == name }  // picked again as another type: the last pick wins
+            linked.append(OwnLink(name: name, type: t))
             note = words + "[[\(name)]] "
         case .link(let path): note = words + "[[\(linkName(path))]] "
         }
@@ -247,7 +249,7 @@ private struct MenuList: View {
                 Text(head).font(.system(size: 11, weight: .semibold)).foregroundStyle(mute).padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
             }
             if items.isEmpty {
-                Text(model.menu == .links || model.menuQuery.lowercased().hasPrefix("note/") ? "Type a note's name" : model.menu == .people || model.menu == .at ? "Type a name" : "Nothing matches").font(.system(size: 13)).foregroundStyle(mute).padding(10)
+                Text(model.menu == .links || model.menuQuery.lowercased().hasPrefix("note/") ? "Type a note's name" : model.menu == .at && !model.menuQuery.contains("/") ? "No note called that · pick a type first to add one" : model.menu == .people || model.menu == .at ? "Type a name" : "Nothing matches").font(.system(size: 13)).foregroundStyle(mute).padding(10)
             }
             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                 Button { model.choose(item) } label: {

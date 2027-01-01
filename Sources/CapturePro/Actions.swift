@@ -357,14 +357,15 @@ func menuItems(_ mode: MenuMode, _ query: String, projects: [ProjectRef] = [], t
 
 // The @ list, as LifeWorld's: "" lists the types; "pe" the types starting so, then the notes of every type;
 // "Person/st" that type's notes, with "Add “St” as a new Person" when none is called that; "Note/" any note.
-// No rows closes the list: the @ was just text ("Ping @team tomorrow").
+// A new note is offered only after its type, so Return after "Ping @team" never makes one.
+// No rows after a space closes the list: the @ was just text ("Ping @team tomorrow").
 func atItems(_ query: String, types: [NoteType], own: [String: [String]], notes: [String]) -> [MenuItem] {
     if query.hasPrefix(" ") { return [] }  // "@ " is plain text
     let low = { (s: String) in s.trimmingCharacters(in: .whitespaces).lowercased() }
     func add(_ name: String, _ t: NoteType) -> MenuItem { MenuItem(icon: "plus", title: "Add “\(name)” as a new \(t.name)", pick: .own(name, t)) }
     if let slash = query.firstIndex(of: "/") {
         let picked = low(String(query[..<slash])), q = String(query[query.index(after: slash)...]), name = noteName(q)
-        let lost = q.filter { $0 == " " }.count >= 3  // three spaces in with nothing found: a sentence, not a name
+        let lost = q.filter { $0 == " " }.count >= 4  // four spaces in with nothing found: a sentence ("Juan de la Cruz" has three)
         if picked == "note" {
             guard !low(q).isEmpty else { return [] }
             let hits = found(notes, low(q), name: linkName)
@@ -374,7 +375,7 @@ func atItems(_ query: String, types: [NoteType], own: [String: [String]], notes:
         let hits = found(own[t.name] ?? [], low(q)) { $0 }  // trimmed: a space after a whole name still finds it
         if hits.isEmpty && lost { return [] }
         var out = hits.prefix(7).map { MenuItem(icon: typeIcon(t), title: $0, pick: .own($0, t)) }
-        if !name.isEmpty, !hits.contains(where: { $0.lowercased() == name.lowercased() }) { out.append(add(name, t)) }
+        if !name.isEmpty, !hits.contains(where: { noteName($0).lowercased() == name.lowercased() }) { out.append(add(name, t)) }
         return out
     }
     let q = query.lowercased()
@@ -386,9 +387,7 @@ func atItems(_ query: String, types: [NoteType], own: [String: [String]], notes:
     if hits.isEmpty && q.contains(" ") { return [] }
     let exact = hits.filter { $0.name.lowercased() == low(q) }
     let rows = (exact + hits.filter { $0.name.lowercased() != low(q) }).map { MenuItem(icon: typeIcon($0.type), title: $0.name, detail: $0.type.name, pick: .own($0.name, $0.type)) }
-    let name = noteName(query)
-    let adds = hits.isEmpty && typeRows.isEmpty && !name.isEmpty ? types.map { add(name, $0) } : []
-    return Array((typeRows + rows + adds).prefix(8))
+    return Array((typeRows + rows).prefix(8))
 }
 
 // What's typed found as LifeWorld finds notes: a word of the name starts with it ("plan the" finds "Plan the garden"),
@@ -404,7 +403,7 @@ func found<T>(_ items: [T], _ q: String, name: (T) -> String) -> [T] {
         }
         return false
     }
-    let first = { (x: T) in name(x).lowercased().hasPrefix(q) ? 0 : 1 }
+    func first(_ x: T) -> Int { name(x).lowercased().hasPrefix(q) ? 0 : 1 }
     return items.filter { starts(name($0)) }.sorted {
         first($0) != first($1) ? first($0) < first($1) : name($0).localizedCaseInsensitiveCompare(name($1)) == .orderedAscending
     }

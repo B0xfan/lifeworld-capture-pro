@@ -154,7 +154,7 @@ func selfTest() -> Bool {
     func at(_ q: String) -> String { atItems(q, types: [person, company], own: ownNotes, notes: ["Work/Obsidian plugins.md", "Studio lease.md"]).map(\.title).joined(separator: "|") }
     eq(at(""), "Person|Company|Note", "@ list: the types first")
     eq(atItems("", types: [person, company], own: [:], notes: []).map(\.icon).joined(separator: "|"), "person|building.2|doc.text", "@ list: each type with its icon")
-    eq(at("co"), "Company|Obsidian|Stephens & Co", "@ list: types starting so, then notes with a word starting so")
+    eq(at("co"), "Person|Company|Stephens & Co", "@ list: types starting so (Person by its other name, contact), then notes with a word starting so")
     eq(at("steph"), "Steph Ango|Stephens & Co", "@ list: notes of every type found by name")
     eq(at("steph "), "Steph Ango", "@ list: a space carries on a name")
     eq(at("people/St"), "Steph Ango|Add “St” as a new Person", "@ list: a type by its other name lists its notes, with a new one")
@@ -167,8 +167,10 @@ func selfTest() -> Bool {
     eq(at("Goal/x"), "", "@ list: a type it doesn't know closes the list")
     eq(at("team tomorrow"), "", "@ list: words that find nothing close the list")
     eq(at(" "), "", "@ list: @ then a space is plain text")
-    eq(at("Person/and then a sentence"), "", "@ list: three spaces in with nothing found closes it")
-    eq(at("zed"), "Add “zed” as a new Person|Add “zed” as a new Company", "@ list: a new word can become a note of any type")
+    eq(at("Person/and then a long sentence"), "", "@ list: four spaces in with nothing found closes it")
+    eq(at("Person/Juan de la Cruz"), "Add “Juan de la Cruz” as a new Person", "@ list: a new name with three spaces can still be added")
+    eq(at("zed"), "", "@ list: a new note is offered only after its type, so Return after @zed adds nothing")
+    eq(atItems("Company/Acme Inc.", types: [company], own: ["Company": ["Acme Inc."]], notes: []).map(\.title).joined(separator: "|"), "Acme Inc.", "@ list: a note whose name ends in a period is no new note")
     eq(menuItems(.places, "lease", notes: ["Work/Studio lease.md", "Other.md"]).map(\.title).joined(separator: "|"), "Studio lease", "menu: find a note to send it to")
     eq(menuItems(.projects, "", projects: (1...10).map { ProjectRef(name: "P\($0)", path: "P\($0)") }).count.description, "8", "menu: at most 8 projects")
     MainActor.assumeIsolated {
@@ -317,6 +319,10 @@ func selfTest() -> Bool {
         try saveCapture(Capture(), note: "Call [[Acme]] about [[Dana Ortiz]]", to: .inbox, in: s, linked: [OwnLink(name: "Acme", type: sCompany), OwnLink(name: "Dana Ortiz", type: sPerson)], at: d)
         eq(get("Orgs/Acme.md"), "---\ntype: company\n---\n", "@ list: a new Company is made in its folder with its properties")
         eq(get("People/Friends/Dana Ortiz.md"), "---\ntype: person\n---\nKnown\n", "@ list: a note already there is left as it was")
+        put("Orgs/Acme Inc..md", "Known\n")
+        try saveCapture(Capture(), note: "Met [[Acme Inc.]] and [[Clay Lab]]", to: .note("Work/Studio lease.md"), in: s, linked: [OwnLink(name: "Acme Inc.", type: sCompany), OwnLink(name: "Clay Lab", type: sPerson)], at: d)
+        check(!fm.fileExists(atPath: root.appendingPathComponent("Orgs/Acme Inc.md").path), "@ list: picking a note whose name ends in a period makes no second note")
+        check(get("Work/Studio lease.md").contains("Met [[Acme Inc.]] and [[Sam Lee|Clay Lab]]"), "@ list: a name found as another note's alias links to that note")
         do { try saveCapture(Capture(), note: "x", to: .note("Gone.md"), in: s, at: d); check(false, "note: a missing note refused") }
         catch { check(!fm.fileExists(atPath: root.appendingPathComponent("Gone.md").path), "note: a missing note is not made") }
         try saveCapture(Capture(), note: "Glaze test", to: .today, in: s, project: studio, at: d)

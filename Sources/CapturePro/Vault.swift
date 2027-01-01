@@ -453,12 +453,13 @@ func ownNote(_ who: String, _ t: NoteType, in s: VaultSettings) throws -> String
     let name = noteName(who)
     guard !name.isEmpty else { return nil }
     let dir = s.root.appendingPathComponent(t.folder)
-    let want = name.lowercased()
+    // As picked too: a note called "Acme Inc." is found, though a new note's name would drop the end period.
+    let wants = Set([name, who.trimmingCharacters(in: .whitespaces)].map { $0.lowercased() })
     if let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.compactMap({ $0 as? URL }).filter({ $0.pathExtension == "md" }) {
-        if let f = files.first(where: { $0.deletingPathExtension().lastPathComponent.lowercased() == want }) { return f.deletingPathExtension().lastPathComponent }
+        if let f = files.first(where: { wants.contains($0.deletingPathExtension().lastPathComponent.lowercased()) }) { return f.deletingPathExtension().lastPathComponent }
         for f in files {
             guard let text = try? String(contentsOf: f, encoding: .utf8) else { continue }
-            if aliases(text).contains(where: { $0.lowercased() == want }) { return f.deletingPathExtension().lastPathComponent }
+            if aliases(text).contains(where: { wants.contains($0.lowercased()) }) { return f.deletingPathExtension().lastPathComponent }
         }
     }
     let url = dir.appendingPathComponent(name + ".md")
@@ -554,7 +555,11 @@ func saveCapture(_ c0: Capture, note: String, to dest: Destination, in s: VaultS
     c.embeds = picURLs.map(\.lastPathComponent)
     func finish() throws -> String {
         let source = try sourceNote(c, in: s, at: d)
-        for p in linked where note.contains("[[\(p.name)]]") { _ = try ownNote(p.name, p.type, in: s) }
+        var note = note
+        // Found by another name ("Bob" for Robert): the link goes to the note and still reads as typed.
+        for p in linked where note.contains("[[\(p.name)]]") {
+            if let n = try ownNote(p.name, p.type, in: s), n != p.name { note = note.replacingOccurrences(of: "[[\(p.name)]]", with: "[[\(n)|\(p.name)]]") }
+        }
         let line = { dailyEntry(c, note: project.map { "\(note.trimmingCharacters(in: .whitespacesAndNewlines)) [[\($0.name)]]" } ?? note, source: source, at: d) }
         switch dest {
         case .today:
