@@ -351,10 +351,17 @@ func menuItems(_ mode: MenuMode, _ query: String, projects: [ProjectRef] = [], p
             .map { MenuItem(icon: "doc.text", title: linkName($0), detail: ($0 as NSString).deletingLastPathComponent, pick: .link($0)) }
         let typed = noteName(query)
         if !typed.isEmpty, !notes.contains(where: { linkName($0).lowercased() == typed.lowercased() }) {
-            out.append(MenuItem(icon: "plus", title: "Link to a new note “\(typed)”", pick: .link(typed)))
+            out.append(MenuItem(icon: "plus", title: "Link to “\(typed)”", detail: "no note yet", pick: .link(typed)))
         }
         return out
     }
+}
+
+// Reads like a new person's name ("Steph Ango"), as LifeWorld's @ list decides: up to 4 words, each with a capital.
+func nameLike(_ q: String) -> Bool {
+    guard q.range(of: #"\s$|\s\s|[.,;:!?]$"#, options: .regularExpression) == nil else { return false }
+    let words = q.trimmingCharacters(in: .whitespaces).split(separator: " ")
+    return !words.isEmpty && words.count <= 4 && words.allSatisfy { $0.first?.isUppercase == true }
 }
 
 // A note's name as a [[link]] writes it: no folder, no ".md".

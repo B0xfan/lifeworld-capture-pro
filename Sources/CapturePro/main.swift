@@ -382,10 +382,14 @@ func selfTest() -> Bool {
         m.note = "Ask /"; m.noteChanged()
         m.lists = ([], (1...8).map { "Person \($0)" }, []); m.menu = .people
         let p = pc.panel
+        p.setFrameAutosaveName("")  // the test never moves the window's saved spot
         p.setFrameOrigin(NSPoint(x: 100, y: 100)); p.orderFront(nil)
         for _ in 0..<5 { p.contentView?.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
         let need = (p.contentView as? NSHostingView<CaptureView>)?.fittingSize.height ?? 0
         check(p.frame.height >= need - 1, "window: grows to fit a long quote and the person list (window \(Int(p.frame.height)), needs \(Int(need)))")
+        if let vis = (p.screen ?? NSScreen.main)?.visibleFrame {
+            check(p.frame.minY >= vis.minY - 1 && p.frame.maxY <= vis.maxY + 1, "window: grown near the bottom of the screen, it stays on screen (\(p.frame) in \(vis))")
+        }
         if let cv = p.contentView {
             let hit2 = cv.hitTest(cv.convert(NSPoint(x: cv.bounds.midX, y: cv.isFlipped ? 10 : cv.bounds.height - 10), to: cv.superview))
             check(hit2 is DragHandle.Strip, "window: the drag strip is still at the top when the window is full (hit \(hit2.map { String(describing: type(of: $0)) } ?? "nothing"))")
@@ -404,13 +408,19 @@ func selfTest() -> Bool {
         t.note += "who is the CEO of [["; t.noteChanged()
         check(t.menu != nil, "pickers: [[ opens the note list")
         t.note += "obsid"; t.noteChanged()
-        eq(t.items.map(\.title).joined(separator: "|"), "Obsidian|Obsidian plugins|Link to a new note “obsid”", "pickers: notes found by name, plus a new one")
+        eq(t.items.map(\.title).joined(separator: "|"), "Obsidian|Obsidian plugins|Link to “obsid”", "pickers: notes found by name, plus a new one")
         if let first = t.items.first { t.choose(first) }
         eq(t.note, "I listened to a podcast with [[Steph Ango]] who is the CEO of [[Obsidian]] ", "pickers: the note picked goes in as a link")
         t.note += "mail me at john@"; t.noteChanged()
         check(t.menu == nil, "pickers: an @ inside a word (an email address) opens nothing")
         t.note = "Meet @"; t.noteChanged(); t.note += " "; t.noteChanged()
         check(t.menu == nil, "pickers: @ followed by a space closes the list")
+        t.note = "Ping @"; t.noteChanged(); t.note += "team tomorrow"; t.noteChanged()
+        check(t.menu == nil, "pickers: words after @ that aren't a name close the list, so Return starts a new line")
+        t.note = "Met @"; t.noteChanged(); t.note += "Dana Ortiz"; t.noteChanged()
+        eq(t.items.last?.title ?? "", "Add “Dana Ortiz” as a new person", "pickers: a new two-word name can still be added")
+        t.note = "Met @"; t.noteChanged(); t.note += "steph ango"; t.noteChanged()
+        eq(t.items.first?.title ?? "", "Steph Ango", "pickers: a known person typed in small letters with a space is still found")
         t.note = "See [["; t.noteChanged(); t.note += "Brand new"; t.noteChanged()
         if let last = t.items.last { t.choose(last) }
         eq(t.note, "See [[Brand new]] ", "pickers: a name that is no note yet still goes in as a link")

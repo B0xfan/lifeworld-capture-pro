@@ -43,15 +43,19 @@ import UniformTypeIdentifiers
     func noteChanged() {
         if menu != nil {
             let q = menuQuery
-            if !note.hasPrefix(menuAnchor) || q.contains("\n") || q.contains("]]") || (menu == .actions && q.contains(" "))
-                || (menuAnchor.hasSuffix("@") && q.hasPrefix(" ")) { menu = nil }  // "@ " is "at", not a person
+            // After "@", a space with no one found ends the list unless it reads like a new name ("Steph Ango"), as in
+            // LifeWorld: "Ping @team tomorrow" is just words, so Return starts a new line instead of adding a person.
+            let typed = q.trimmingCharacters(in: .whitespaces).lowercased()
+            let justWords = menuAnchor.hasSuffix("@") && (q.hasPrefix(" ") || (q.contains(" ") && !nameLike(q)
+                && !(lists?.people ?? []).contains { $0.lowercased().contains(typed) }))
+            if !note.hasPrefix(menuAnchor) || q.contains("\n") || q.contains("]]") || (menu == .actions && q.contains(" ")) || justWords { menu = nil }
             pick = 0
             return
         }
-        func afterSpace(_ n: Int) -> Bool { note.count == n || note.dropLast(n).last?.isWhitespace == true }
-        if note.hasSuffix("[["), !note.hasSuffix("[[[") { open(.links, trigger: 2) }
-        else if note.hasSuffix("@"), afterSpace(1) { open(.people, trigger: 1) }  // not inside an email address
-        else if note.hasSuffix("/"), afterSpace(1) { open(.actions, trigger: 1) }
+        let afterSpace = note.dropLast().last?.isWhitespace ?? true
+        if note.hasSuffix("[[") { open(.links, trigger: 2) }
+        else if note.hasSuffix("@"), afterSpace { open(.people, trigger: 1) }  // not inside an email address
+        else if note.hasSuffix("/"), afterSpace { open(.actions, trigger: 1) }
     }
 
     private func open(_ mode: MenuMode, trigger n: Int) {
