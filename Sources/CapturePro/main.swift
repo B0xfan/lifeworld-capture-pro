@@ -415,11 +415,12 @@ func selfTest() -> Bool {
         check(t.menu == nil, "pickers: an @ inside a word (an email address) opens nothing")
         t.note = "Meet @"; t.noteChanged(); t.note += " "; t.noteChanged()
         check(t.menu == nil, "pickers: @ followed by a space closes the list")
-        t.note = "Ping @"; t.noteChanged(); t.note += "team tomorrow"; t.noteChanged()
+        func typeIn(_ words: String) { for ch in words { t.note.append(ch); t.noteChanged() } }  // a key at a time, as you type
+        t.note = ""; t.noteChanged(); typeIn("Ping @team tomorrow")
         check(t.menu == nil, "pickers: words after @ that aren't a name close the list, so Return starts a new line")
-        t.note = "Met @"; t.noteChanged(); t.note += "Dana Ortiz"; t.noteChanged()
+        t.note = ""; t.noteChanged(); typeIn("Met @Dana Ortiz")
         eq(t.items.last?.title ?? "", "Add “Dana Ortiz” as a new person", "pickers: a new two-word name can still be added")
-        t.note = "Met @"; t.noteChanged(); t.note += "steph ango"; t.noteChanged()
+        t.note = ""; t.noteChanged(); typeIn("Met @steph ango")
         eq(t.items.first?.title ?? "", "Steph Ango", "pickers: a known person typed in small letters with a space is still found")
         t.note = "See [["; t.noteChanged(); t.note += "Brand new"; t.noteChanged()
         if let last = t.items.last { t.choose(last) }
