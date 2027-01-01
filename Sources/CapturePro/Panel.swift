@@ -363,7 +363,7 @@ private struct Pill: View {
 // The strip along the top that moves the window (the note box fills the rest, and dragging there selects words).
 struct DragHandle: NSViewRepresentable {
     final class Strip: NSView {
-        override var mouseDownCanMoveWindow: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }  // drags even before the window has the keyboard
         override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
         override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     }

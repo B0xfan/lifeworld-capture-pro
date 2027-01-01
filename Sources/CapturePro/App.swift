@@ -1,5 +1,6 @@
 // The menu bar icon, the shortcut, and one capture from start to finish.
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -52,6 +53,8 @@ import Carbon.HIToolbox
         installHotKeyHandler()
         if !register(shortcut) { NSLog("CapturePro: the shortcut %@ is taken", shortcut.label) }
         Context.askAccessibility()
+        // A hung app must not freeze a capture: Accessibility reads give up after 1 second (macOS waits 6).
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
     }
 
     private func installHotKeyHandler() {
@@ -98,9 +101,8 @@ import Carbon.HIToolbox
         if panel.isOpen { panel.show(); return }
         let front = app.flatMap { $0.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : $0 }
         let last = lastRegular.flatMap { $0.isTerminated ? nil : $0 }
-        let inWindow = front.map(Context.hasFocusedWindow) ?? false
-        let src = pickSource(front: front, inWindow: inWindow, regular: front?.activationPolicy == .regular,
-                             top: inWindow ? nil : Context.topWindowApp(), last: last)
+        let inWindow = front.map { $0.bundleIdentifier == "com.spotify.client" || Context.hasFocusedWindow($0) } ?? false
+        let src = pickSource(front: front, inWindow: inWindow, top: inWindow ? nil : Context.topWindowApp(), last: last)
         let m = panel.model
         // After a failed save your words and choice wait for the next try; otherwise each capture starts fresh on Today.
         m.reset(keepWords: lastSaveFailed)
@@ -109,13 +111,14 @@ import Carbon.HIToolbox
         m.capture = Capture(kind: .none, app: src?.localizedName ?? "")
         // The selection first, while your app still has the keyboard.
         if let src { m.capture.selection = Context.selection(of: src) }
+        let shown = src.flatMap(Context.shownPage)
         m.needsAccess = !Context.trusted
         m.reading = src != nil
         panel.show()
         guard let src else { return }
         DispatchQueue.main.async {
             let sel = m.capture.selection
-            m.capture = Context.read(src, selection: sel)
+            m.capture = Context.read(src, selection: sel, shown: shown)
             m.reading = false
         }
     }

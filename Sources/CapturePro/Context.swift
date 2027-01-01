@@ -48,11 +48,11 @@ func pickPage(shown: PageRef?, script: PageRef?) -> (page: PageRef, details: Boo
     return script.map { ($0, true) }
 }
 
-// Which app a capture reads: the one whose window you are in, else the one whose window is on top of the screen.
-// (An app can stay "front" with no window here: a menu bar app after a screenshot, or Obsidian with its window on another desktop.)
-func pickSource<A>(front: A?, inWindow: Bool, regular: Bool, top: A?, last: A?) -> A? {
-    if inWindow { return front }
-    return top ?? (regular ? front : (last ?? front))
+// Which app a capture reads: the one whose window you are in (or Spotify, read with no window), else the one whose window
+// is on top of the screen. An app can stay "front" with no window here: a menu bar app after a screenshot, or Obsidian
+// with its window on another desktop.
+func pickSource<A>(front: A?, inWindow: Bool, top: A?, last: A?) -> A? {
+    inWindow ? front : (top ?? last ?? front)
 }
 
 @MainActor enum Context {
@@ -126,17 +126,17 @@ func pickSource<A>(front: A?, inWindow: Bool, regular: Bool, top: A?, last: A?) 
     static func topWindowApp() -> NSRunningApplication? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         for w in list where (w[kCGWindowLayer as String] as? Int) == 0 && (w[kCGWindowAlpha as String] as? Double ?? 1) > 0 {
-            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
-                  let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular else { continue }
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular else { continue }
             return app
         }
         return nil
     }
 
-    // The web page holding the keyboard focus, read through Accessibility. The outermost one, so a video player
-    // embedded in a page gives the page.
+    // The web page holding the keyboard focus in Dia or Arc, whose Peek preview floats over the tab AppleScript reports.
+    // The outermost one, so a video player embedded in a page gives the page. Read before the capture window takes the keyboard.
     static func shownPage(of app: NSRunningApplication) -> PageRef? {
-        guard trusted, var e = ax(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedUIElementAttribute) else { return nil }
+        guard ["company.thebrowser.dia", "company.thebrowser.Browser"].contains(app.bundleIdentifier ?? ""),
+              trusted, var e = ax(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedUIElementAttribute) else { return nil }
         var found: PageRef?
         for _ in 0..<200 {
             guard CFGetTypeID(e) == AXUIElementGetTypeID() else { break }
@@ -159,7 +159,7 @@ func pickSource<A>(front: A?, inWindow: Bool, regular: Bool, top: A?, last: A?) 
     }
 
     // Where the capture came from. Runs after the window is up, so a first-time permission box doesn't delay it.
-    static func read(_ app: NSRunningApplication, selection: String) -> Capture {
+    static func read(_ app: NSRunningApplication, selection: String, shown: PageRef?) -> Capture {
         let bid = app.bundleIdentifier ?? ""
         var c = Capture(kind: .other, app: app.localizedName ?? "", selection: selection)
         if bid == Browser.safari || Browser.chromeLike[bid] != nil {
@@ -168,7 +168,7 @@ func pickSource<A>(front: A?, inWindow: Bool, regular: Bool, top: A?, last: A?) 
             let titleWord = isSafari ? "name" : "title"
             let script = runScript("tell application id \(asLiteral(bid)) to tell front window to return (URL of \(tab)) & (character id 9) & (\(titleWord) of \(tab))")
                 .map { $0.components(separatedBy: "\t") }.map { PageRef(url: $0[0], title: $0.count > 1 ? $0[1] : "") }
-            if let picked = pickPage(shown: shownPage(of: app), script: script) {
+            if let picked = pickPage(shown: shown, script: script) {
                 let url = picked.page.url, details = picked.details
                 if url.hasPrefix("http") {
                     c.kind = .page

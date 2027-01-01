@@ -360,10 +360,10 @@ func selfTest() -> Bool {
     check(pickPage(shown: peek, script: nil).map { $0.page == peek && !$0.details } == true, "page: the page on screen alone is enough")
 
     // Which app: one left in front with no window of its own gives way to the window on top.
-    check(pickSource(front: "Obsidian", inWindow: false, regular: true, top: "Dia", last: "Obsidian") == "Dia", "source: an app with no window in front gives way to the window on top")
-    check(pickSource(front: "Obsidian", inWindow: true, regular: true, top: "Dia", last: nil) == "Obsidian", "source: the app whose window you are in")
-    check(pickSource(front: "CleanYard", inWindow: false, regular: false, top: nil, last: "Dia") == "Dia", "source: a menu bar app in front falls back to the last app")
-    check(pickSource(front: "Safari", inWindow: false, regular: true, top: nil, last: nil) == "Safari", "source: nothing else known keeps the front app")
+    check(pickSource(front: "Obsidian", inWindow: false, top: "Dia", last: "Obsidian") == "Dia", "source: an app with no window in front gives way to the window on top")
+    check(pickSource(front: "Obsidian", inWindow: true, top: "Dia", last: nil) == "Obsidian", "source: the app whose window you are in")
+    check(pickSource(front: "CleanYard", inWindow: false, top: nil, last: "Dia") == "Dia", "source: a menu bar app in front falls back to the last app")
+    check(pickSource(front: "Safari", inWindow: false, top: nil, last: nil) == "Safari", "source: nothing else known keeps the front app")
 
     // A strip along the top moves the window: the note box fills the rest, and a drag there selects words.
     MainActor.assumeIsolated {
